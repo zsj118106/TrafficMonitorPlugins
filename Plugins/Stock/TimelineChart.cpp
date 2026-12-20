@@ -1791,7 +1791,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			sampleText = _T("现:9999.99上:9999.99中:9999.99下:9999.99 净:9.9999 溢:+99.99%");
 		else
 			sampleText = _T("现:9999.99 净:9.9999 溢:+99.99%");
-		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont, 9, 118))
+		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont, 11, 128))
 			memDC.SelectObject(&titleFitFont);
 	}
 
@@ -1862,8 +1862,8 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				{
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 					if (bollMid > 0)
-						items.push_back({ _T("中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
-					items.push_back({ _T("下:"), isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+						items.push_back({ _T(" 中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
+					items.push_back({ _T(" 下:"), isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 					hasBoll = true;
 				}
 			}
@@ -1900,7 +1900,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 
 				if (bollDn > 0)
-					items.push_back({ _T("下:"),isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+					items.push_back({ _T(" 下:"),isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 			}
 
 			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
@@ -1913,20 +1913,20 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			if (ctx.realtimeData.IsETF())
 			{
 				// 溢价率：正红、负绿
-				double premRate = ctx.realtimeData.iopvPremiumRate;
+				/*double premRate = ctx.realtimeData.iopvPremiumRate;
 				CString premVal;
 				if (premRate >= 0)
 					premVal.Format(_T("+%.2f%%"), premRate);
 				else
 					premVal.Format(_T("%.2f%%"), premRate);
 				COLORREF premColor = premRate > 0 ? COLOR_RED_UP : (premRate < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
-				items.push_back({ _T("          溢:"), premVal, premColor });
+				items.push_back({ _T(" 溢:"), premVal, premColor });*/
 
 				// 净值：高于现价红、低于现价绿
 				COLORREF iopvColor = COLOR_BG_PURPLE;
 				CString iopvVal;
 				iopvVal.Format(_T("%.4f"), ctx.realtimeData.iopv);
-				items.push_back({ _T("净:"), iopvVal, iopvColor });
+				items.push_back({ _T("        净:"), iopvVal, iopvColor });
 			}
 		}
 
@@ -2009,8 +2009,8 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				struct BollTitleItem { CString label; CString value; COLORREF color; };
 				std::vector<BollTitleItem> bollItems;
 				if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
-				if (bollMid > 0) bollItems.push_back({ _T("中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
-				if (bollDn > 0)  bollItems.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+				if (bollMid > 0) bollItems.push_back({ _T(" 中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
+				if (bollDn > 0)  bollItems.push_back({ _T(" 下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 
 				const int gap = g_data.RDPI(4);
 				int totalWidth = 0;

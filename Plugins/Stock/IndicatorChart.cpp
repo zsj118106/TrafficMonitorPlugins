@@ -955,7 +955,7 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	CFont titleFont;
 	CFont* pOldTitleFont = nullptr;
-	if (CreateFittedTitleFont(memDC, label + valText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont, 8, 90))
+	if (CreateFittedTitleFont(memDC, label + valText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont, 11, 118))
 		pOldTitleFont = memDC.SelectObject(&titleFont);
 
 	memDC.SetTextColor(COLOR_GRAY_TEXT);
@@ -1018,8 +1018,14 @@ void CIndicatorChart::DrawNetInflowChartBody(CDC& memDC, const TimelineDrawConte
 		int barX = static_cast<int>(ctx.chartWidth / static_cast<float>(xSlots) * i) + halfSlot - barWidth / 2;
 		int bodyTop = valueToY(max(cur, 0LL));
 		int bodyBottom = valueToY(min(cur, 0LL));
-		if (bodyBottom - bodyTop < 1)
-			bodyBottom = bodyTop + 1;
+		// 柱子最小高度保证 3px；按数值正负向对应方向补齐，避免正值柱体被补到0轴下方
+		if (bodyBottom - bodyTop < 3)
+		{
+			if (cur >= 0)
+				bodyTop = bodyBottom - 3;
+			else
+				bodyBottom = bodyTop + 3;
+		}
 
 		// 影线用 2px 宽填充矩形实现：以柱体中心对齐；上影线固定红色，下影线固定绿色
 		int wickLeft = barX + barWidth / 2;
