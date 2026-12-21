@@ -1576,3 +1576,96 @@ double STOCK::StockData::CalculateAnnualizedReturn(double costPrice, double hold
 
 	return (profitLossPercent / daysHeld) * 365;
 }
+
+// ============================================================================
+// 股票名称拼音首字母缩写
+// GB2312 一级汉字按拼音排序，用各首字母区间的起始编码即可判定首字母，无外部依赖
+// ============================================================================
+namespace
+{
+	// 各拼音首字母在 GB2312 一级汉字区中的起始编码（A B C ... Z，无 I/U/V）
+	const unsigned short kPinyinBoundary[] = {
+		0xB0A1, 0xB0C5, 0xB2C1, 0xB4EE, 0xB6EA, 0xB7A2, 0xB8C1, 0xB9FE,
+		0xBBF7, 0xBFA6, 0xC0AC, 0xC2E8, 0xC4C3, 0xC5B6, 0xC5BE, 0xC6DA,
+		0xC8BB, 0xC8F6, 0xCBFA, 0xCDDA, 0xCEF4, 0xD1B9, 0xD4D1
+	};
+	const char kPinyinInitial[] = "ABCDEFGHJKLMNOPQRSTWXYZ";
+
+	// 单个字符的拼音首字母；非汉字或 GB2312 二级汉字（非拼音序）返回 0
+	char GetCharPinyinInitial(wchar_t ch)
+	{
+		if (ch < 0x80)
+		{
+			if (ch >= L'a' && ch <= L'z')
+				return static_cast<char>(ch - L'a' + 'A');
+			if ((ch >= L'A' && ch <= L'Z') || (ch >= L'0' && ch <= L'9'))
+				return static_cast<char>(ch);
+			return 0;
+		}
+
+		char gbk[2] = { 0, 0 };
+		if (WideCharToMultiByte(936, 0, &ch, 1, gbk, 2, nullptr, nullptr) != 2)
+			return 0;
+
+		const unsigned short code = static_cast<unsigned short>(
+			(static_cast<unsigned char>(gbk[0]) << 8) | static_cast<unsigned char>(gbk[1]));
+		if (code < 0xB0A1 || code > 0xD7F9)
+			return 0;
+
+		int idx = 0;
+		for (int i = 1; i < _countof(kPinyinBoundary); ++i)
+		{
+			if (code >= kPinyinBoundary[i])
+				idx = i;
+		}
+		return kPinyinInitial[idx];
+	}
+}
+
+CString STOCK::GetStockNameAbbr(const std::wstring& name)
+{
+	CString fullName(name.c_str());
+	fullName.Trim();
+
+	// 去掉除权除息前缀
+	if (fullName.Left(2) == L"XD" || fullName.Left(2) == L"XR" || fullName.Left(2) == L"DR")
+		fullName = fullName.Mid(2);
+
+	// 去掉常见行业/公司后缀（长后缀优先，如“生物科技”先于“科技”），可叠加剥离
+	static const LPCTSTR kSuffixes[] = {
+		L"生物科技", L"生物制药", L"生物医药", L"新能源", L"半导体", L"-SW", L"-W", L"-B", L"-S",
+		L"科技", L"集团", L"控股", L"股份", L"制药", L"医药", L"生物", L"实业", L"电子",
+		L"医疗", L"健康", L"银行", L"证券", L"保险", L"地产", L"置业", L"汽车", L"矿业", L"能源"
+	};
+	bool stripped = true;
+	while (stripped)
+	{
+		stripped = false;
+		for (const LPCTSTR suffix : kSuffixes)
+		{
+			const int suffixLen = static_cast<int>(wcslen(suffix));
+			if (fullName.GetLength() > suffixLen && fullName.Right(suffixLen) == suffix)
+			{
+				fullName = fullName.Left(fullName.GetLength() - suffixLen);
+				stripped = true;
+				break;
+			}
+		}
+	}
+	if (fullName.IsEmpty())
+		return CString();
+
+	// 取拼音首字母，最多4个
+	CString abbr;
+	for (int i = 0; i < fullName.GetLength() && abbr.GetLength() < 4; ++i)
+	{
+		const char initial = GetCharPinyinInitial(fullName[i]);
+		if (initial != 0)
+			abbr.AppendChar(static_cast<TCHAR>(initial));
+	}
+
+	// 兜底：无法识别时直接用名称前几个字符
+	if (abbr.IsEmpty())
+		abbr = fullName.Left(4);
+	return abbr;
+}

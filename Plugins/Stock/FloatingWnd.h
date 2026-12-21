@@ -46,6 +46,10 @@ struct PaintGeom {
 	int singleBarHeight;
 	int relatedBarHeight;
 	int indexBarHeight;
+	int obTitleHeight;         // 右侧盘口标题栏高度
+	int orderBookPanelHeight;  // 右侧盘口面板高度（含标题栏，自 headerHeight 起）
+	int rightPanelTop;         // 右侧关联股票面板顶部（盘口面板下方）
+	int rightPanelHeight;      // 右侧关联股票面板高度（平均涨跌幅1倍行高+10行股票）
 	int priceChartTop;
 	int priceChartHeight;
 	int macdChartHeight;

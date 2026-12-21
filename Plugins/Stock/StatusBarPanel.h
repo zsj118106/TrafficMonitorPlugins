@@ -35,6 +35,13 @@ public:
 	// 绘制管理股票栏（关联股票状态栏，位于标题栏下方）
 	void DrawRelatedStatusBar(CDC& memDC, int w, int topBarY, int singleBarHeight, const std::wstring& stockId, int viewMode);
 
+	// 绘制右侧盘口下方的关联股票面板：
+	// 左侧预留 nameColWidth 宽度的名称列（平均行显示AVG，股票行显示拼音首字母缩写），
+	// 右侧为平均涨跌幅1倍行高 + 其下固定10行（每行一只关联股票，不足留空），
+	// 每行均按平均涨跌幅的横向K线逻辑绘制（最低、当前、最高）
+	void DrawRelatedRightPanel(CDC& memDC, int left, int right, int top, int height,
+		const std::wstring& stockId, int viewMode, int nameColWidth);
+
 	// 绘制系统状态栏（底部单行）
 	void DrawSystemStatusBar(CDC& memDC, int w, int bottomBarY, int singleBarHeight);
 

@@ -56,6 +56,10 @@ namespace STOCK
 		return m;
 	}
 
+	// 取股票名称的拼音首字母缩写：先去掉常见行业/公司后缀，再取剩余汉字的首字母，最多4个
+	// 例：金斯瑞生物科技 → JSR；中芯国际 → ZXGJ
+	CString GetStockNameAbbr(const std::wstring& name);
+
 	// 买卖盘信息
 	struct OrderLevel
 	{

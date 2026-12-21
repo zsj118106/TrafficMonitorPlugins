@@ -26,6 +26,10 @@ public:
 	// left,right: 面板左右边界；height: 面板总高度（含盘口标题栏）
 	void DrawTickDetail(CDC& memDC, int left, int right, int height, const MarketOrderBook& book);
 
+	// 最近一次绘制的价格列宽度（买卖十档价格文本的预留宽度），供右侧关联面板左名称列对齐；
+	// 盘口未绘制时返回 0
+	int GetPriceColumnWidth() const { return m_layoutValid ? m_layout.priceColW : 0; }
+
 	// 双击命中测试：检测点是否在右侧盘口的最高/最低行(0)或买卖十档(1~5=卖五~卖一, 6~10=买一~买五)上
 	// 命中时返回true并输出rowIdx；仅盘口(Draw)最近一次绘制时生效，
 	// 明细(MX)模式/筹码峰模式因盘口未绘制而返回false。clientPos为FloatingWnd客户区坐标
@@ -91,10 +95,6 @@ private:
 	void DrawHighLow(CDC& memDC, const LayoutContext& lc, const MarketOrderBook& book);
 	// 绘制选线分割（净比00柱状图，barY为绘制行的Y坐标）—— 从模型读缓存净比
 	void DrawNetRatio00Ex(CDC& memDC, const LayoutContext& lc, const MarketOrderBook& book, int barY);
-	// 绘制净流入汇总行（label在左、金额右对齐，正红负绿）
-	void DrawNetInflowRow(CDC& memDC, const LayoutContext& lc, int rowIndex, const CString& label, double netInflow);
-	// 绘制行明细（从startRow开始，最多10行，最新在下，直接读模型明细缓存）
-	void DrawTickMini(CDC& memDC, const LayoutContext& lc, int startRow, const MarketOrderBook& book);
 
 	// 辅助：绘制单行盘口文本（含小号后缀、右对齐后缀）
 	// x, y: 文本绘制坐标；rowWidth: 文本区宽度

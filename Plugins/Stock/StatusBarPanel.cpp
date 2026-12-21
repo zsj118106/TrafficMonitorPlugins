@@ -779,6 +779,282 @@ void CStatusBarPanel::DrawRelatedStatusBar(CDC& memDC, int w, int topBarY, int s
 	}
 }
 
+namespace
+{
+	// 右侧关联面板单行横向K线：以区域中心为0轴，左右边缘各对应 ±diffLimit，
+	// 实体从开盘涨跌幅画到当前涨跌幅，影线延伸到当日最低/最高涨跌幅；
+	// 文字从左往右依次为 最低、当前、最高（不再显示开盘涨跌幅）；
+	// 实体上下各预留 3 像素间隔（行高不足时自动收窄），文字仍在整行内居中
+	void DrawRelatedDiffRow(CDC& memDC, int left, int top, int width, int height,
+		double minDiff, double openDiff, double curDiff, double maxDiff, double leftTextValue,
+		const CString& minStr, const CString& curStr, const CString& maxStr,
+		double diffLimit)
+	{
+		if (width <= 0 || height <= 0)
+			return;
+
+		auto valToX = [&](double v) -> int {
+			double ratio = (v + diffLimit) / (diffLimit * 2.0);
+			ratio = max(0.0, min(1.0, ratio));
+			return left + static_cast<int>(ratio * width + 0.5);
+			};
+
+		const int bodyGap = min(2, max(0, (height - 1) / 2));
+		const int bodyTop = top + bodyGap;
+		const int bodyH = max(1, height - bodyGap * 2);
+
+		const int xMin = valToX(minDiff);
+		const int xMax = valToX(maxDiff);
+		const int xOpen = valToX(openDiff);
+		const int xCur = valToX(curDiff);
+		const int bodyLeft = min(xOpen, xCur);
+		const int bodyRight = max(xOpen, xCur);
+		const int midY = bodyTop + bodyH / 2;
+
+		// 实体：开盘涨跌幅 → 当前涨跌幅，红/绿由方向决定；两者一致时退化为一条竖线
+		COLORREF bodyColor = GetChangeColor(curDiff - openDiff);
+		if (bodyRight > bodyLeft)
+			memDC.FillSolidRect(bodyLeft, bodyTop, bodyRight - bodyLeft, bodyH, bodyColor);
+		else
+		{
+			const int dojiWidth = max(1, g_data.RDPI(2));
+			const int dojiX = min(xCur, left + width - dojiWidth);
+			memDC.FillSolidRect(dojiX, bodyTop, dojiWidth, bodyH, bodyColor);
+		}
+
+		// 影线（2像素水平线）：绿色下影=当日最低→实体左端；红色上影=实体右端→当日最高
+		if (bodyLeft > xMin)
+			memDC.FillSolidRect(xMin, midY, bodyLeft - xMin, 2, bodyColor);
+		if (xMax > bodyRight)
+			memDC.FillSolidRect(bodyRight, midY, xMax - bodyRight, 2, bodyColor);
+
+		// 0轴：从上到下的1像素黑色竖线（先画，文字覆盖在其上）
+		const int axisX = left + width / 2;
+		memDC.FillSolidRect(axisX, top, 1, height, RGB(0, 0, 0));
+
+		// 三等分文字：左格 / 当前 / 最高（左格内容由调用方决定，颜色按其数值）
+		const int slotW = width / 3;
+		const int textY = top + max(0, (height - memDC.GetTextExtent(minStr).cy) / 2);
+		const CString* texts[3] = { &minStr, &curStr, &maxStr };
+		const double values[3] = { leftTextValue, curDiff, maxDiff };
+		for (int i = 0; i < 3; ++i)
+		{
+			if (texts[i]->IsEmpty())
+				continue;
+			int textW = memDC.GetTextExtent(*texts[i]).cx;
+			int x = left + i * slotW + (slotW - textW) / 2;
+			memDC.SetTextColor(values[i] < 0 ? COLOR_GREEN_DOWN : COLOR_RED_UP);
+			memDC.TextOut(x, textY, *texts[i]);
+		}
+	}
+	// 不限制行高，仅按可用列宽缩小字号（保证每行数值横向不重叠）
+	int FitFontWidth(CDC& memDC, const std::vector<std::vector<CString>>& rows,
+		int slotWidth, int startHeight)
+	{
+		int fontH = max(1, startHeight);
+		for (; fontH >= 1; --fontH)
+		{
+			CFont font;
+			font.CreateFont(-fontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+				DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+				DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
+			CFont* oldFont = memDC.SelectObject(&font);
+
+			bool fits = true;
+			for (const auto& row : rows)
+			{
+				for (const auto& text : row)
+				{
+					if (text.IsEmpty())
+						continue;
+					if (memDC.GetTextExtent(text).cx > slotWidth)
+					{
+						fits = false;
+						break;
+					}
+				}
+				if (!fits)
+					break;
+			}
+
+			memDC.SelectObject(oldFont);
+			font.DeleteObject();
+			if (fits)
+				return fontH;
+		}
+		return 1;
+	}
+}
+
+void CStatusBarPanel::DrawRelatedRightPanel(CDC& memDC, int left, int right, int top, int height,
+	const std::wstring& stockId, int viewMode, int nameColWidth)
+{
+	const int panelW = right - left;
+	if (panelW <= 0 || height <= 0)
+		return;
+
+	memDC.FillSolidRect(left, top, panelW, height, RGB(250, 250, 250));
+	memDC.SetBkMode(TRANSPARENT);
+
+	RelatedBarContext ctx = BuildRelatedBarContext(stockId, viewMode);
+	if (!ctx.isRelatedMode || !ctx.showAvgDiff)
+		return;
+
+	// 左侧名称列：与上方买卖盘的价格列同宽（最多占一半宽度）
+	const int nameColW = min(panelW / 2, max(0, nameColWidth));
+	const int chartLeft = left + nameColW;
+	const int chartW = max(1, panelW - nameColW);
+
+	// 平均涨跌幅占 1 倍行高（上下各留 2 像素间隔），其后固定10行（每行一只关联股票，不足留空）
+	const int stockRows = 10;
+	const double avgRowUnits = 1.0;
+	const double totalUnits = avgRowUnits + stockRows;   // 11.5
+	const int rowGap = 2;
+	const int usableH = max(1, height - rowGap * 2);
+	const int avgTop = top + rowGap;
+	const int avgHeight = max(1, static_cast<int>(usableH * avgRowUnits / totalUnits + 0.5));
+	const int stockAreaTop = avgTop + avgHeight + rowGap;
+	const int stockAreaH = max(1, height - (stockAreaTop - top));
+	auto stockRowY = [&](int i) -> int {
+		return stockAreaTop + i * stockAreaH / stockRows;
+		};
+
+	// 逐只关联股票收集数值与文本（不足10行时保留空行）
+	struct StockRowData
+	{
+		bool valid{ false };
+		double minDiff{ 0.0 };
+		double openDiff{ 0.0 };
+		double curDiff{ 0.0 };
+		double maxDiff{ 0.0 };
+		CString minStr;    // 左侧格文本：当前涨跌幅与开盘涨跌幅之差
+		CString curStr;
+		CString maxStr;
+		CString name;      // 名称缩写（左侧名称列显示）
+	};
+	std::vector<StockRowData> stocks;
+	{
+		std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
+		// 按占比从高到低排序后依次占行
+		std::vector<std::pair<std::wstring, float>> sortedCodes(
+			ctx.relatedCodes.begin(), ctx.relatedCodes.end());
+		std::stable_sort(sortedCodes.begin(), sortedCodes.end(),
+			[](const std::pair<std::wstring, float>& a, const std::pair<std::wstring, float>& b) {
+				return a.second > b.second;
+			});
+		for (auto& relateStock : sortedCodes)
+		{
+			if (static_cast<int>(stocks.size()) >= stockRows)
+				break;
+			StockRowData row;
+			auto stockData = g_data.GetStockData(relateStock.first);
+			if (stockData && stockData->info.is_ok)
+			{
+				const auto& info = stockData->info;
+				row.valid = true;
+				row.minDiff = info.LowPriceChange();
+				row.openDiff = info.OpenPriceChange();
+				row.curDiff = info.CurrentPriceChange();
+				row.maxDiff = info.HighPriceChange();
+				row.minStr = CCommon::FormatFloat(row.curDiff - row.openDiff);
+				row.curStr = CCommon::FormatFloat(row.curDiff);
+				row.maxStr = CCommon::FormatFloat(row.maxDiff);
+				row.name = STOCK::GetStockNameAbbr(info.displayName);
+			}
+			stocks.push_back(row);
+		}
+	}
+
+	CFont* oldFont = memDC.GetCurrentFont();
+	const int slotW = chartW / 3;
+	const int stockPitchH = max(1, stockAreaH / stockRows);
+
+	// 名称列字号：按最长缩写（最多4字符）自适应，保证完整显示不被省略号截断
+	std::vector<std::vector<CString>> nameTexts;
+	nameTexts.push_back({ CString(_T("AVG")) });
+	for (const auto& row : stocks)
+	{
+		if (row.valid && !row.name.IsEmpty())
+			nameTexts.push_back({ row.name });
+	}
+	const int nameFontH = FitFontWidth(memDC, nameTexts, max(1, nameColW - 4),
+		max(6, static_cast<int>(max(avgHeight, stockPitchH) * 0.82)));
+	CFont nameFont;
+	nameFont.CreateFont(-nameFontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+		DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+		DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
+
+	// 左侧名称列文字（使用统一的名称字号，绘制后恢复原字体）
+	auto drawName = [&](const CString& name, int y, int h) {
+		if (name.IsEmpty() || nameColW <= 2)
+			return;
+		CFont* prevFont = memDC.SelectObject(&nameFont);
+		CRect rcName(left + 2, y, left + nameColW - 1, y + h);
+		memDC.SetTextColor(RGB(0, 0, 0));
+		memDC.DrawText(name, rcName, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+		memDC.SelectObject(prevFont);
+		};
+
+	// 平均涨跌幅区域（2行）：字号自适应到文字完整落在行内，并加黑色边框区分
+	{
+		std::vector<std::vector<CString>> avgTexts = {
+			{ ctx.minAvgValueStr, ctx.avgValueStr, ctx.maxAvgValueStr }
+		};
+		const int avgFontH = FitFontWidth(memDC, avgTexts, slotW,
+			max(6, static_cast<int>(avgHeight * 0.82)));
+		CFont avgFont;
+		avgFont.CreateFont(-avgFontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+			DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
+		memDC.SelectObject(&avgFont);
+
+		DrawRelatedDiffRow(memDC, chartLeft, avgTop, chartW, avgHeight,
+			ctx.minAvgDiff, ctx.openAvgDiff, ctx.avgDiffPercent, ctx.maxAvgDiff, ctx.minAvgDiff,
+			ctx.minAvgValueStr, ctx.avgValueStr, ctx.maxAvgValueStr, 5.0);
+		drawName(_T("AVG"), avgTop, avgHeight);
+
+		memDC.SelectObject(oldFont);
+		avgFont.DeleteObject();
+
+		CBrush borderBrush(COLOR_BLACK);
+		memDC.FrameRect(CRect(left, avgTop, left + panelW, avgTop + avgHeight), &borderBrush);
+	}
+
+	// 其下固定10行：每行一只关联股票，全部按平均涨跌幅的横向K线逻辑绘制
+	// 相邻股票行底部至少留 2 像素空白；字号与盘口行一致（不再压到最小字号），仅在超宽时缩小
+	std::vector<std::vector<CString>> stockTexts;
+	for (const auto& row : stocks)
+	{
+		if (row.valid)
+			stockTexts.push_back({ row.minStr, row.curStr, row.maxStr });
+	}
+	const int stockFontH = FitFontWidth(memDC, stockTexts, slotW,
+		max(6, static_cast<int>(stockPitchH * 0.82)));
+
+	CFont rowFont;
+	rowFont.CreateFont(-stockFontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+		DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+		DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
+	memDC.SelectObject(&rowFont);
+
+	for (int i = 0; i < static_cast<int>(stocks.size()); ++i)
+	{
+		const auto& row = stocks[i];
+		if (!row.valid)
+			continue;
+		const int y = stockRowY(i);
+		const int h = max(1, stockRowY(i + 1) - y);
+		DrawRelatedDiffRow(memDC, chartLeft, y, chartW, h,
+			row.minDiff, row.openDiff, row.curDiff, row.maxDiff, row.curDiff - row.openDiff,
+			row.minStr, row.curStr, row.maxStr, 10.0);
+		drawName(row.name, y, h);
+	}
+
+	memDC.SelectObject(oldFont);
+	rowFont.DeleteObject();
+	nameFont.DeleteObject();
+}
+
 void CStatusBarPanel::DrawSystemStatusBar(CDC& memDC, int w, int bottomBarY, int singleBarHeight)
 {
 	const int GAP = 2;

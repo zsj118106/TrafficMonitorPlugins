@@ -51,11 +51,11 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	const std::vector<STOCK::KLinePoint>& klineData,
 	UIViewMode viewMode)
 {
-	// 精简版布局（23行）：
-	// 0=最高/最低, 1-5=卖五~卖一, (选线分割不占行，在卖一与买一之间), 6-10=买一~买五,
-	// 11=累计净流入, 12-21=10行成交明细, 22=区间净流入
-	const int totalRows = 23;
-	const int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);   // 主标题栏+平均涨跌幅行，盘口标题栏紧贴其下方
+	// 精简版布局（11行）：
+	// 0=最高/最低, 1-5=卖五~卖一, (选线分割不占行，在卖一与买一之间), 6-10=买一~买五
+	// 累计净流入/分钟明细/区间净流入已移除，该区域改由右侧关联股票面板占用
+	const int totalRows = 11;
+	const int headerHeight = g_data.RDPI(26);   // 仅主标题栏，盘口标题栏紧贴其下方
 	const int obTitleH = g_data.RDPI(16);
 	const int topOffset = headerHeight + obTitleH;
 	const int panelW = right - left;
@@ -154,15 +154,6 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	// 在买卖行绘制之后再画，避免被买一/卖一背景色盖住；2px线以两行边界为中线（上下各1px）
 	//DrawNetRatio00Ex(memDC, lc, book, lc.RowY(6) - 1);
 
-	// 11: 累计净流入（整日）——直接读模型缓存值
-	DrawNetInflowRow(memDC, lc, 11, L"累计净流入", book.GetCumNetInflow());
-
-	// 12-21: 10行分钟净流入（最新在下）
-	DrawTickMini(memDC, lc, 12, book);
-
-	// 22: 区间净流入（近10分钟）——直接读模型缓存值
-	DrawNetInflowRow(memDC, lc, 22, L"区间净流入", book.GetIntervalNetInflow());
-
 	memDC.SelectObject(oldDrawFont);
 
 	// viewMode/klineData 仅用于旧完整版，精简版不再使用，避免未使用告警
@@ -182,6 +173,30 @@ void COrderBookPanel::DrawHighLow(CDC& memDC, const LayoutContext& lc, const Mar
 	CFont* oldFont = memDC.GetCurrentFont();
 	LOGFONT lf;
 	oldFont->GetLogFont(&lf);
+
+	// ===== 关键：把继承来的字体缩小 =====
+	const int kScalePercent = 85;   // 想更小就改 80 / 75 / 70
+
+	if (lf.lfHeight == 0)
+	{
+		// 极端情况：DC 字体没给出高度，按 9pt 换算像素高度
+		const int dpiY = memDC.GetDeviceCaps(LOGPIXELSY);
+		lf.lfHeight = -MulDiv(9, dpiY, 72);
+	}
+
+	// lfHeight < 0 表示字符高度，> 0 表示单元格高度，符号必须原样保留
+	const LONG sign = (lf.lfHeight < 0) ? -1 : 1;
+	LONG absH = (lf.lfHeight < 0) ? -lf.lfHeight : lf.lfHeight;
+	absH = MulDiv(absH, kScalePercent, 100);
+	if (absH < 8) absH = 8;              // 防止缩到不可读
+	lf.lfHeight = sign * absH;
+
+	if (lf.lfWidth != 0)                 // 宽度为 0 表示由系统按比例算，不要乱填
+		lf.lfWidth = MulDiv(lf.lfWidth, kScalePercent, 100);
+
+	lf.lfQuality = CLEARTYPE_QUALITY;    // 小字号下明显更清晰
+	// ==================================
+
 	CFont smallFont;
 	smallFont.CreateFontIndirect(&lf);
 	memDC.SelectObject(&smallFont);
@@ -236,76 +251,6 @@ void COrderBookPanel::DrawNetRatio00Ex(CDC& memDC, const LayoutContext& lc, cons
 	memDC.FillSolidRect(midX - 1, barY, 2, 2, RGB(255, 255, 255));
 }
 
-void COrderBookPanel::DrawNetInflowRow(CDC& memDC, const LayoutContext& lc, int rowIndex, const CString& label, double netInflow)
-{
-	int y = lc.RowY(rowIndex);
-	int h = lc.RowH(rowIndex);
-
-	// 行顶部分隔线
-	CPen sepPen(PS_SOLID, 1, RGB(200, 200, 200));
-	CPen* oldPen = memDC.GetCurrentPen();
-	memDC.SelectObject(&sepPen);
-	memDC.MoveTo(lc.left, y);
-	memDC.LineTo(lc.right, y);
-	memDC.SelectObject(oldPen);
-
-	bool isPos = (netInflow >= 0);
-	CString valTxt;
-	valTxt.Format(L"%s%.2f万", isPos ? L"+" : L"-", std::abs(netInflow / 10000.0));
-
-	memDC.SetTextColor(isPos ? COLOR_RED_UP : COLOR_GREEN_DOWN);
-	int textY = y + max(0, (h - memDC.GetTextExtent(L"00").cy) / 2);
-	memDC.TextOut(lc.textX, textY, label);
-	int valW = memDC.GetTextExtent(valTxt).cx;
-	memDC.TextOut(lc.right - valW - g_data.RDPI(2), textY, valTxt);
-}
-
-void COrderBookPanel::DrawTickMini(CDC& memDC, const LayoutContext& lc, int startRow, const MarketOrderBook& book)
-{
-	// 读模型的分钟级净流入缓存（按时间升序，共20分钟），盘口面板只显示最近10分钟
-	const auto& nets = book.GetMinuteNets();
-	const int total = static_cast<int>(nets.size());
-	const int showCount = min(10, total);
-	if (showCount <= 0)
-		return;
-
-	CPen* oldPen = memDC.GetCurrentPen();
-
-	// 最新在下：最早的一分钟画在最上方，当前分钟落在最后一行
-	for (int i = 0; i < showCount; ++i)
-	{
-		const auto& m = nets[total - showCount + i];
-		int rowIdx = startRow + i;
-		int y = lc.RowY(rowIdx);
-		int h = lc.RowH(rowIdx);
-
-		// 行间分隔线
-		if (i > 0)
-		{
-			CPen sepPen(PS_SOLID, 1, RGB(240, 240, 240));
-			memDC.SelectObject(&sepPen);
-			memDC.MoveTo(lc.left, y);
-			memDC.LineTo(lc.right, y);
-			memDC.SelectObject(oldPen);
-		}
-
-		int textY = y + max(0, (h - memDC.GetTextExtent(L"00").cy) / 2);
-
-		// 左侧：分钟时间
-		memDC.SetTextColor(RGB(90, 90, 90));
-		memDC.TextOut(lc.textX, textY, m.timeKey.c_str());
-
-		// 右侧：该分钟净流入（主动买手数-主动卖手数）
-		COLORREF color = m.netVol > 0 ? COLOR_RED_UP : (m.netVol < 0 ? COLOR_GREEN_DOWN : RGB(120, 120, 120));
-		CString valTxt = FormatNetLots(m.netVol);
-		memDC.SetTextColor(color);
-		int valW = memDC.GetTextExtent(valTxt).cx;
-		memDC.TextOut(lc.right - valW - g_data.RDPI(2), textY, valTxt);
-	}
-
-	memDC.SelectObject(oldPen);
-}
-
 // ============================================================================
 // 成交明细界面（MX模式）：显示最近20分钟每分钟净流入（只读渲染层）
 // ============================================================================
@@ -315,7 +260,7 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 	m_layoutValid = false;
 
 	// 内容区域（盘口标题栏下方）
-	int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);   // 主标题栏+平均涨跌幅行，盘口标题栏紧贴其下方
+	int headerHeight = g_data.RDPI(26);   // 仅主标题栏，盘口标题栏紧贴其下方
 	int obTitleH = g_data.RDPI(16);
 	int topOffset = headerHeight + obTitleH;
 	int contentH = height - obTitleH;

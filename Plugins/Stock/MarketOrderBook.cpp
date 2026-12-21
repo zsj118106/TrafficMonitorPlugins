@@ -65,9 +65,9 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 
 	double midPrice = (info.highPrice + info.lowPrice) / 2.0;
 
-	m_highText.Format(_T("H:%s  M:%.3f"), CCommon::FormatFloat(info.highPrice), midPrice);
+	m_highText.Format(_T("H:%s  M:%.3f"), CCommon::FormatETFPrice(info.highPrice), midPrice);
 	//highSign.GetString(), CCommon::FormatFloat(highDiff));
-	m_lowText.Format(_T("L:%s"), CCommon::FormatFloat(info.lowPrice));
+	m_lowText.Format(_T("L:%s"), CCommon::FormatETFPrice(info.lowPrice));
 	//lowSign.GetString(), CCommon::FormatFloat(lowDiff));
 
 // 1分钟加权平均净比（来自StockData::secVolumePool），在Update时一次性读取缓存
