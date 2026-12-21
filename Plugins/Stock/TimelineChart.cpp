@@ -1862,8 +1862,8 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				{
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 					if (bollMid > 0)
-						items.push_back({ _T(" 中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
-					items.push_back({ _T(" 下:"), isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+						items.push_back({ _T("   中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
+					items.push_back({ _T("   下:"), isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 					hasBoll = true;
 				}
 			}
@@ -1900,7 +1900,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 
 				if (bollDn > 0)
-					items.push_back({ _T(" 下:"),isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+					items.push_back({ _T("    下:"),isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 			}
 
 			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
@@ -2009,8 +2009,8 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				struct BollTitleItem { CString label; CString value; COLORREF color; };
 				std::vector<BollTitleItem> bollItems;
 				if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
-				if (bollMid > 0) bollItems.push_back({ _T(" 中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
-				if (bollDn > 0)  bollItems.push_back({ _T(" 下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+				if (bollMid > 0) bollItems.push_back({ _T("   中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
+				if (bollDn > 0)  bollItems.push_back({ _T("   下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 
 				const int gap = g_data.RDPI(4);
 				int totalWidth = 0;
