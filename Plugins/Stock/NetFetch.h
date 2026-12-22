@@ -6,7 +6,7 @@
 // 并自动在"直连"与"SOCKS5 代理"之间选择，避免在各业务模块重复实现。
 //
 // 选路策略：
-//  - 未配置代理时，只走直连（绝大多数有正常网络的用户）。
+//  - 未配置 SOCKS5 代理时，先按系统代理设置访问（与浏览器一致），失败再强制直连兜底。
 //  - 已配置代理时，优先直连；直连失败再回退到 SOCKS5 代理。
 //    直连失败后缓存"优先代理"状态一段时间，避免每次请求都先等直连超时；
 //    缓存过期后再次探测直连，以便网络恢复时自动切回直连。
@@ -25,13 +25,21 @@ public:
 	static bool GetURL(const std::wstring& url, std::string& result,
 		LPCTSTR user_agent, LPCTSTR headers);
 
+	// 用 WinHTTP 发起一次 GET 请求（支持 HTTP/2）。
+	// 用于部分服务器：东方财富 push2/push2his 会通过 ALPN 协商 h2 并直接返回 h2 帧，
+	// WinINet 只能解析 HTTP/1.1，会报 12152（无效的服务器响应）。
+	// 代理：默认走系统代理设置；配置了 SOCKS5 时走本地 HTTP 桥接代理。
+	static bool GetURLByWinHttp(const std::wstring& url, std::string& result,
+		LPCTSTR user_agent, LPCTSTR headers);
+
 private:
 	// 用 WinINet 发起一次请求。
-	// proxy 形如 "127.0.0.1:12345"（本地 HTTP 代理），为空表示直连；
+	// proxy 形如 "127.0.0.1:12345"（本地 HTTP 代理），为空表示不使用该参数指定的代理；
+	// use_system_proxy=true 时按系统/IE 代理设置访问（与浏览器一致），false 时强制直连；
 	// connect_timeout 为 TCP 连接超时秒数。
 	static bool FetchOnce(const std::wstring& url, std::string& result,
 		LPCTSTR user_agent, LPCTSTR headers,
-		const std::wstring& proxy, int connect_timeout);
+		const std::wstring& proxy, int connect_timeout, bool use_system_proxy = false);
 
 	// 直连失败后"优先代理"状态的缓存（避免每次都等直连超时）
 	static bool s_prefer_proxy;

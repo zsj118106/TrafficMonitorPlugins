@@ -448,6 +448,17 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 			CFont* oldFont = memDC.GetCurrentFont();
 			LOGFONT lf;
 			oldFont->GetLogFont(&lf);
+			// 字号缩小 1/4 = 变成原来的 3/4。负值表示字符高度，MulDiv 可保持符号与四舍五入
+			if (lf.lfHeight != 0)
+				lf.lfHeight = -MulDiv(-lf.lfHeight, 3, 4);   // -14 -> -11，-16 -> -12
+			else
+				lf.lfHeight = -12;                            // 兜底：GetLogFont 拿到 0 的情况
+
+			if (lf.lfWidth != 0)                              // 等宽字体才需要，一般字体为 0
+				lf.lfWidth = MulDiv(lf.lfWidth, 3, 4);
+
+			lf.lfQuality = CLEARTYPE_QUALITY;                 // 小字号必开，否则发虚
+
 			CFont smallFont;
 			smallFont.CreateFontIndirect(&lf);
 			memDC.SelectObject(&smallFont);

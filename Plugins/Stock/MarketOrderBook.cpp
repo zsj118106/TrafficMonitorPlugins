@@ -92,7 +92,6 @@ void MarketOrderBook::RefreshTransCache()
 		return;
 
 	DWORD now = GetTickCount();
-	bool isEtf = m_isEtf;
 
 	// ---- 1. 各价格档位累计成交量（2秒节流）----
 	if (m_code != m_priceCumVolCode || now - m_lastCumVolRefreshTick >= 2000)
@@ -114,9 +113,8 @@ void MarketOrderBook::RefreshTransCache()
 
 		for (const auto& s : stats)
 		{
-			// s.buyOrSell: 1=主动卖, 0=主动买
-			double realPrice = isEtf ? (s.price / 10.0) : s.price;
-			long long key = PriceToKey(realPrice);
+			// s.buyOrSell: 0=主动买, 1=主动卖；逐笔成交价格已是真实价格，与盘口档位同口径
+			long long key = PriceToKey(s.price);
 			if (s.buyOrSell == 0)
 				m_priceCumVolMap[key].activeBuyVol = s.vol;    // 主动买
 			else if (s.buyOrSell == 1)
@@ -201,16 +199,35 @@ void MarketOrderBook::CheckNegativeRemainRules()
 		return;
 
 	std::vector<long long> toDelete;
-	for (const auto& kv : stockData->estimateRuleMap)
+	for (auto& kv : stockData->estimateRuleMap)
 	{
-		const STOCK::VolumeOrderEstimate& rule = kv.second;
+		STOCK::VolumeOrderEstimate& rule = kv.second;
 		bool isAskSide = (rule.tradeType == 1);
 		double price = kv.first / 10000.0;   // 量化key还原
 
 		// 与 GetRemainQueueAt 相同口径：min(挂单基准, 快照最低, 实时挂单) + 买入累计 - 当前累计
 		long long remain = GetRemainQueueAt(price, isAskSide);
-		if (remain != (std::numeric_limits<long long>::min)() && remain < 0)
-			toDelete.push_back(kv.first);
+		if (remain == (std::numeric_limits<long long>::min)() || remain >= 0)
+			continue;
+
+		// 建仓时累计成交量基线为0（旧采集口径或口径切换前建立的规则）：
+		// 此时“买入累计”不可信，剩余排队被误判为已成交完。不删除规则，
+		// 直接用当前累计成交量重建基线，规则继续显示（下次再变负才按成交完删除）。
+		if (rule.cumVolume <= 0)
+		{
+			auto cumIt = m_priceCumVolMap.find(PriceToKey(price));
+			if (cumIt != m_priceCumVolMap.end())
+			{
+				long long curCum = isAskSide ? cumIt->second.activeBuyVol : cumIt->second.activeSellVol;
+				if (curCum > 0)
+				{
+					rule.cumVolume = curCum;
+					continue;
+				}
+			}
+		}
+
+		toDelete.push_back(kv.first);
 	}
 
 	if (toDelete.empty())

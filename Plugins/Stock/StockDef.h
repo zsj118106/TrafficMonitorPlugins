@@ -94,7 +94,7 @@ namespace STOCK
 		std::string timeKey;   // 接口返回时间 HH:MM（无秒）
 		Price price{ 0.0 };    // 成交价格
 		Volume vol{ 0 };       // 成交量（手）
-		int buyOrSell{ 0 };    // 1=B买，0=S卖，2=中性
+		int buyOrSell{ 0 };    // 0=主动买，1=主动卖，2=中性（采集源方向已在读取层归一化）
 
 		Transaction() = default;
 		Transaction(std::string tk, Price p, Volume v, int b)
@@ -132,7 +132,7 @@ namespace STOCK
 	struct PriceVolumeStat
 	{
 		Price price{ 0.0 };    // 成交价格档位
-		int buyOrSell{ 0 };    // 1=B买，0=S卖，2=中性
+		int buyOrSell{ 0 };    // 0=主动买，1=主动卖，2=中性（采集源方向已在读取层归一化）
 		Volume vol{ 0 };       // 该档该方向的总成交量（手）
 
 		PriceVolumeStat() = default;

@@ -296,6 +296,18 @@ bool CStockDbManager::Init(const std::wstring& config_path)
 	rc = sqlite3_exec(m_db, transactionSql, nullptr, nullptr, &errMsg);
 	if (rc != SQLITE_OK) sqlite3_free(errMsg);
 
+	// 逐笔成交查询/去重索引：唯一索引让重复抓取的同一笔成交自动忽略
+	// （历史库若已存在重复行，唯一索引创建会失败，此处忽略失败，写入端仍按增量控制）
+	errMsg = nullptr;
+	rc = sqlite3_exec(m_db, "CREATE INDEX IF NOT EXISTS idx_tick_code_date ON tick_trade(code, trade_date, id DESC);",
+		nullptr, nullptr, &errMsg);
+	if (rc != SQLITE_OK) sqlite3_free(errMsg);
+	errMsg = nullptr;
+	rc = sqlite3_exec(m_db,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_tick_unique ON tick_trade(code, trade_date, time_key, price, vol, buyorsell);",
+		nullptr, nullptr, &errMsg);
+	if (rc != SQLITE_OK) sqlite3_free(errMsg);
+
 	return true;
 }
 
@@ -1203,7 +1215,7 @@ bool CStockDbManager::SaveTransactions(const std::wstring& stockCode,
 	// 先删除同一天同一股票的历史明细，避免重复累加（同一天数据是幂等覆盖的）
 	if (!DeleteTransactions(stockCode, tradeDate)) return false;
 
-	const char* sql = "INSERT INTO tick_trade(code, trade_date, time_key, price, vol, buyorsell) VALUES(?, ?, ?, ?, ?, ?);";
+	const char* sql = "INSERT OR IGNORE INTO tick_trade(code, trade_date, time_key, price, vol, buyorsell) VALUES(?, ?, ?, ?, ?, ?);";
 	sqlite3_stmt* stmt = nullptr;
 	int rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr);
 	if (rc != SQLITE_OK) return false;
@@ -1225,6 +1237,38 @@ bool CStockDbManager::SaveTransactions(const std::wstring& stockCode,
 			ok = false;
 	}
 	sqlite3_finalize(stmt);
+	return ok;
+}
+
+bool CStockDbManager::AppendTransactions(const std::wstring& stockCode,
+	const std::string& tradeDate, const std::vector<STOCK::Transaction>& data)
+{
+	if (m_db == nullptr || data.empty()) return false;
+
+	const char* sql = "INSERT OR IGNORE INTO tick_trade(code, trade_date, time_key, price, vol, buyorsell) VALUES(?, ?, ?, ?, ?, ?);";
+	sqlite3_stmt* stmt = nullptr;
+	int rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr);
+	if (rc != SQLITE_OK) return false;
+
+	bool ok = true;
+	sqlite3_exec(m_db, "BEGIN;", nullptr, nullptr, nullptr);
+	for (const auto& item : data)
+	{
+		if (item.timeKey.empty()) continue;
+		sqlite3_reset(stmt);
+		sqlite3_clear_bindings(stmt);
+		sqlite3_bind_text16(stmt, 1, stockCode.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 2, tradeDate.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 3, item.timeKey.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_double(stmt, 4, item.price);
+		sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(item.vol));
+		sqlite3_bind_int(stmt, 6, item.buyOrSell);
+		rc = sqlite3_step(stmt);
+		if (rc != SQLITE_DONE)
+			ok = false;
+	}
+	sqlite3_finalize(stmt);
+	sqlite3_exec(m_db, ok ? "COMMIT;" : "ROLLBACK;", nullptr, nullptr, nullptr);
 	return ok;
 }
 
@@ -1265,6 +1309,9 @@ std::vector<STOCK::Transaction> CStockDbManager::LoadTransactions(const std::wst
 		item.price = sqlite3_column_double(stmt, 1);
 		item.vol = static_cast<STOCK::Volume>(sqlite3_column_int64(stmt, 2));
 		item.buyOrSell = sqlite3_column_int(stmt, 3);
+		// 采集源方向为 1=主动买 / 0=主动卖，翻转为内部统一口径 0=主动买 / 1=主动卖
+		if (item.buyOrSell == 0 || item.buyOrSell == 1)
+			item.buyOrSell = 1 - item.buyOrSell;
 		result.push_back(std::move(item));
 	}
 	sqlite3_finalize(stmt);
@@ -1292,6 +1339,9 @@ std::vector<STOCK::Transaction> CStockDbManager::LoadLatestTransactions(const st
 		item.price = sqlite3_column_double(stmt, 1);
 		item.vol = static_cast<STOCK::Volume>(sqlite3_column_int64(stmt, 2));
 		item.buyOrSell = sqlite3_column_int(stmt, 3);
+		// 采集源方向为 1=主动买 / 0=主动卖，翻转为内部统一口径 0=主动买 / 1=主动卖
+		if (item.buyOrSell == 0 || item.buyOrSell == 1)
+			item.buyOrSell = 1 - item.buyOrSell;
 		result.push_back(std::move(item));
 	}
 	sqlite3_finalize(stmt);
@@ -1307,12 +1357,13 @@ std::vector<STOCK::PriceVolumeStat> CStockDbManager::LoadPriceVolumeStats(const 
 	// 先对 (time_key, price, vol, buyorsell) 去重再按档求和：
 	// 采集端偶发会把同一笔成交原样重复INSERT（实测某档重复率高达37~70倍），
 	// 若直接SUM会把这些重复量全部累加，导致“没成交累计量也显示很大”。正常日去重前后几乎不变。
-	std::string sql = "SELECT price, buyorsell, SUM(vol) FROM ( "
+	// 采集源 buyorsell 为 1=主动买 / 0=主动卖，读取时翻转为内部统一口径 0=主动买 / 1=主动卖
+	std::string sql = "SELECT price, 1 - buyorsell AS buy_dir, SUM(vol) FROM ( "
 		"SELECT DISTINCT time_key, price, vol, buyorsell FROM tick_trade "
 		"WHERE code = ? AND trade_date = ?";
 	if (buyOrSell == 0 || buyOrSell == 1)
 	{
-		// 指定具体方向（0=S卖 或 1=B买）
+		// 指定具体方向（入参/出参均为 0=主动买 1=主动卖），绑定时翻回采集源方向
 		sql += " AND buyorsell = ?";
 	}
 	else
@@ -1320,14 +1371,14 @@ std::vector<STOCK::PriceVolumeStat> CStockDbManager::LoadPriceVolumeStats(const 
 		// 默认只统计买卖两个方向(0,1)，排除中性(2)等其它值
 		sql += " AND buyorsell IN (0,1)";
 	}
-	sql += " ) GROUP BY price, buyorsell ORDER BY price ASC, buyorsell ASC;";
+	sql += " ) GROUP BY price, buy_dir ORDER BY price ASC, buy_dir ASC;";
 
 	sqlite3_stmt* stmt = nullptr;
 	if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return result;
 	sqlite3_bind_text16(stmt, 1, stockCode.c_str(), -1, SQLITE_TRANSIENT);
 	sqlite3_bind_text(stmt, 2, tradeDate.c_str(), -1, SQLITE_TRANSIENT);
 	if (buyOrSell == 0 || buyOrSell == 1)
-		sqlite3_bind_int(stmt, 3, buyOrSell);
+		sqlite3_bind_int(stmt, 3, 1 - buyOrSell);
 
 	while (sqlite3_step(stmt) == SQLITE_ROW)
 	{
@@ -1348,13 +1399,16 @@ std::map<std::string, STOCK::TickSummary> CStockDbManager::LoadTickSummary(
 	std::map<std::string, STOCK::TickSummary> result;
 	if (m_db == nullptr) return result;
 
-	std::string sql = "SELECT trade_date, time_key,"
-		"SUM(CASE WHEN buyorsell = 0 THEN vol ELSE 0 END) AS vol_buy,"
-		"SUM(CASE WHEN buyorsell = 1 THEN vol ELSE 0 END) AS vol_sell,"
-		"SUM(CASE buyorsell WHEN 0 THEN vol WHEN 1 THEN - vol ELSE 0 END) AS net_vol "
+	// 采集源 time_key 可能为 HH:MM 或 HH:MM:SS，统一截取到分钟后再分组，
+	// 否则带秒的分钟无法与界面 HH:MM 键匹配，导致净流入图全部为0
+	// 采集源 buyorsell 为 1=主动买 / 0=主动卖，此处直接按内部口径(买红卖绿)汇总
+	std::string sql = "SELECT trade_date, substr(time_key, 1, 5) AS minute_key,"
+		"SUM(CASE WHEN buyorsell = 1 THEN vol ELSE 0 END) AS vol_buy,"
+		"SUM(CASE WHEN buyorsell = 0 THEN vol ELSE 0 END) AS vol_sell,"
+		"SUM(CASE buyorsell WHEN 1 THEN vol WHEN 0 THEN - vol ELSE 0 END) AS net_vol "
 		"FROM main.tick_trade WHERE trade_date = ? AND code = ? "
-		"GROUP BY trade_date, code, time_key "
-		"ORDER BY time_key";
+		"GROUP BY trade_date, code, substr(time_key, 1, 5) "
+		"ORDER BY minute_key";
 	sqlite3_stmt* stmt = nullptr;
 	if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return result;
 	sqlite3_bind_text(stmt, 1, tradeDate.c_str(), -1, SQLITE_TRANSIENT);
@@ -1383,11 +1437,12 @@ std::vector<STOCK::Transaction> CStockDbManager::LoadTicksInRange(
 	std::vector<STOCK::Transaction> result;
 	if (m_db == nullptr) return result;
 
-	// time_key 为 HH:MM，字符串比较即可限定分钟范围；MIN(id) 保留同笔成交的首次写入顺序
+	// time_key 为 HH:MM 或 HH:MM:SS，统一按分钟截取后再做范围比较，
+	// 否则带秒的记录会落在 HH:MM 上界之外并被精确匹配遗漏
 	const char* sql =
-		"SELECT time_key, price, vol, buyorsell, MIN(id) AS first_id "
+		"SELECT substr(time_key, 1, 5) AS minute_key, price, vol, buyorsell, MIN(id) AS first_id "
 		"FROM main.tick_trade "
-		"WHERE trade_date = ? AND code = ? AND time_key >= ? AND time_key <= ? AND buyorsell IN (0,1) "
+		"WHERE trade_date = ? AND code = ? AND substr(time_key, 1, 5) >= ? AND substr(time_key, 1, 5) <= ? AND buyorsell IN (0,1) "
 		"GROUP BY time_key, price, vol, buyorsell "
 		"ORDER BY first_id;";
 	sqlite3_stmt* stmt = nullptr;
@@ -1405,6 +1460,9 @@ std::vector<STOCK::Transaction> CStockDbManager::LoadTicksInRange(
 		item.price = sqlite3_column_double(stmt, 1);
 		item.vol = static_cast<STOCK::Volume>(sqlite3_column_int64(stmt, 2));
 		item.buyOrSell = sqlite3_column_int(stmt, 3);
+		// 采集源方向为 1=主动买 / 0=主动卖，翻转为内部统一口径 0=主动买 / 1=主动卖
+		if (item.buyOrSell == 0 || item.buyOrSell == 1)
+			item.buyOrSell = 1 - item.buyOrSell;
 		result.push_back(std::move(item));
 	}
 	sqlite3_finalize(stmt);

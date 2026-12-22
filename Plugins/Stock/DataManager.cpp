@@ -662,80 +662,17 @@ std::shared_ptr<StockData> CDataManager::GetStockData(const std::wstring& code)
 // ===== 数据存储/更新方法实现 =====
 // 由 CStockFetchThread 获取到数据后调用，仅做解析/存储，不发起网络请求
 
-// 共享内存A股实时行情：将 QuoteItem 列表写入股票数据，返回有效条目数
-int CDataManager::UpdateRealtimeFromQuotes(const std::vector<QuoteItem>& items)
+void CDataManager::ApplyTransactions(const std::wstring& code,
+	const std::vector<STOCK::Transaction>& ticks, bool replaceAll)
 {
-	if (items.empty())
-		return 0;
+	if (ticks.empty())
+		return;
 
-	int validCount = 0;
-	for (const auto& item : items)
-	{
-		// 跳过无效数据
-		if (item.price <= 0.001)
-			continue;
-
-		// code已包含市场前缀（如sh000001、sz000001），直接转为wstring
-		std::wstring code = CCommon::StrToUnicode(item.code);
-
-		auto stockData = stockMarket.getStock(code);
-		if (!stockData)
-			continue;
-
-		StockInfo& info = stockData->info;
-		info.code = code;
-		info.is_ok = true;
-
-		// 首次启动时更新股票名称（displayName为空时才从共享内存写入）
-		if (info.displayName.empty() && item.name[0] != '\0')
-			info.displayName = CCommon::StrToUnicode(item.name);
-
-		bool isEtf = info.IsETF();
-		// 更新价格数据
-		info.prevClosePrice = (Price)(isEtf ? item.pre_close / 10 : item.pre_close);
-		info.openPrice = (Price)(isEtf ? item.open / 10 : item.open);
-		info.highPrice = (Price)(isEtf ? item.high / 10 : item.high);
-		info.lowPrice = (Price)(isEtf ? item.low / 10 : item.low);
-		info.currentPrice = (Price)(isEtf ? item.price / 10 : item.price);
-
-		// 更新五档数据
-		info.bidLevels[0] = OrderLevel((Price)(isEtf ? item.bid1 / 10 : item.bid1), (Volume)item.bid_vol1 * 100);
-		info.bidLevels[1] = OrderLevel((Price)(isEtf ? item.bid2 / 10 : item.bid2), (Volume)item.bid_vol2 * 100);
-		info.bidLevels[2] = OrderLevel((Price)(isEtf ? item.bid3 / 10 : item.bid3), (Volume)item.bid_vol3 * 100);
-		info.bidLevels[3] = OrderLevel((Price)(isEtf ? item.bid4 / 10 : item.bid4), (Volume)item.bid_vol4 * 100);
-		info.bidLevels[4] = OrderLevel((Price)(isEtf ? item.bid5 / 10 : item.bid5), (Volume)item.bid_vol5 * 100);
-		info.askLevels[0] = OrderLevel((Price)(isEtf ? item.ask1 / 10 : item.ask1), (Volume)item.ask_vol1 * 100);
-		info.askLevels[1] = OrderLevel((Price)(isEtf ? item.ask2 / 10 : item.ask2), (Volume)item.ask_vol2 * 100);
-		info.askLevels[2] = OrderLevel((Price)(isEtf ? item.ask3 / 10 : item.ask3), (Volume)item.ask_vol3 * 100);
-		info.askLevels[3] = OrderLevel((Price)(isEtf ? item.ask4 / 10 : item.ask4), (Volume)item.ask_vol4 * 100);
-		info.askLevels[4] = OrderLevel((Price)(isEtf ? item.ask5 / 10 : item.ask5), (Volume)item.ask_vol5 * 100);
-
-		// 更新成交量/额（共享内存中vol已经是手）
-		info.volume = (Volume)item.vol * 100;       // 手->股
-		info.turnover = (Amount)item.amount;
-		info.innerVolume = (Volume)item.inner_vol * 100; // 手->股
-		info.outerVolume = (Volume)item.outer_vol * 100; // 手->股
-
-		// 更新内外盘采样（净比计算）
-		stockData->UpdateVolumeSample();
-
-		// 更新五档挂单变化量（+N/-N）
-		stockData->UpdateOrderPriceAccum();
-
-		// 更新显示字段（价格/涨跌幅/涨跌额）
-		info.UpdateDisplayFields();
-
-		// 记录价格历史用于短期趋势计算
-		stockData->AddPriceHistory(info.currentPrice);
-
-		validCount++;
-	}
-
-	// 更新关联股票均幅统计:当前获取的是A股数据，关联的股票全部是港股
-	// if (validCount > 0)
-	// 	UpdateRelatedStocksAvgDiff();
-
-	return validCount;
+	std::string tradeDate = CCommon::get_stock_trade_date();
+	if (replaceAll)
+		m_db_mgr.SaveTransactions(code, tradeDate, ticks);
+	else
+		m_db_mgr.AppendTransactions(code, tradeDate, ticks);
 }
 
 void CDataManager::ApplyRealtimeData(const std::vector<std::wstring>& codes, const std::string& resp)

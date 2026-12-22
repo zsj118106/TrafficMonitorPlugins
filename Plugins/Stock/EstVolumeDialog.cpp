@@ -101,7 +101,7 @@ BOOL CEstVolumeDialog::OnInitDialog()
 	// 买入价格：十档行带入当前档价格只读，首行允许输入
 	if (m_isOrderRow)
 	{
-		m_editPrice.SetWindowText(CCommon::FormatFloat(m_price));
+		m_editPrice.SetWindowText(CCommon::FormatETFPrice(m_price));
 		m_editPrice.SetReadOnly(TRUE);
 	}
 	// 首行：价格框可编辑，默认带入现价（由调用方通过SetPrice传入0表示无）

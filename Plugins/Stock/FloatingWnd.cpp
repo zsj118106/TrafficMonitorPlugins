@@ -741,7 +741,7 @@ PaintGeom CFloatingWnd::CalcPaintGeom(int w, int h)
 	{
 		// 走势图:成交量:底部指标区 = 3:1:2（底部指标区由MACD与KDJ/WR/RSI共用）
 		g.priceChartHeight = chartArea / 2;
-		g.volumeChartHeight = chartArea / 5;
+		g.volumeChartHeight = chartArea / 4;
 		const int indicatorArea = chartArea - g.priceChartHeight - g.volumeChartHeight;
 		if (m_showKdjChart)
 		{
@@ -1369,7 +1369,7 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 	{
 		// 走势图:成交量:底部指标区 = 3:1:2（底部指标区由MACD与KDJ/WR/RSI共用）
 		priceChartHeight = chartArea / 2;
-		volumeChartHeight = chartArea / 5;
+		volumeChartHeight = chartArea / 4;
 		const int indicatorArea = chartArea - priceChartHeight - volumeChartHeight;
 		if (m_showKdjChart)
 		{
@@ -1545,8 +1545,8 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 		volHover.hoveredBarIndex = hover.hoveredBarIndex;
 		volHover.viewMode = viewMode;
 		volHover.timelineVolumeTitleTip = hover.timelineVolumeTitleTip;
-		// 各界面（日K/分时/5分/30分）统一显示成交量图
-		m_indicatorChart.DrawVolumeChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
+		// 分时界面三列分屏显示实时净流入图（单独5分/30分/日K界面仍显示成交量图）
+		m_indicatorChart.DrawNetInflowChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
 	}
 	{
 		CIndicatorChart::HoverState macdHover;
@@ -2604,6 +2604,13 @@ void CFloatingWnd::SetStockId(const std::wstring& stockId)
 	// 切换股票后强制重算技术指标模型缓存
 	m_indicatorLoaded = false;
 	m_lastIndicatorDataSize = -1;
+	// 分屏各列的指标模型缓存同样必须失效：不同股票的数据点数常常相同，
+	// 仅靠点数/模式比较无法发现换股，会沿用上一只股票的布林带值参与Y轴范围计算，
+	// 导致30分钟/5分钟列的价格轴被拉低（例如从0开始），走势被挤在上半部分
+	m_min30SplitModelLoaded = false;
+	m_min30SplitModelDataSize = -1;
+	m_min5SplitModelLoaded = false;
+	m_min5SplitModelDataSize = -1;
 	// 切换股票时重置可见点数为当前模式的默认值，避免旧值导致新股票数据显示异常
 	if (m_viewMode == UI_VIEW_DAY_KLINE)
 		m_timelineVisibleCount = TIME_LINE_VISIBLE_COUNT_1DAY;

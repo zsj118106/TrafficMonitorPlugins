@@ -272,7 +272,7 @@ private:
 	bool m_showMA{ false };
 	bool m_showBollBands{ true };
 	volatile bool m_chartDirty{ false };      // 图表数据更新标识（走势图/K线/MACD等），由PostMessage设置
-	volatile bool m_orderBookDirty{ false };  // 盘口数据更新标识（五档/成交/净比等），由共享内存回调设置
+	volatile bool m_orderBookDirty{ false };  // 盘口数据更新标识（五档/成交/净比等），由行情更新回调设置
 
 	// 总览表行信息（用于双击处理）
 	std::vector<OverviewRowInfo> m_overviewRows;

@@ -1,16 +1,18 @@
 #pragma once
+#include <windows.h>
 #include <functional>
 #include <mutex>
 #include <condition_variable>
 #include <atomic>
 #include <string>
 #include <deque>
-#include "TdxTcpClient.h"  // QuoteItem
+#include <map>
+#include "StockDef.h"
 
 // 股票数据获取专用工作线程
 // 将所有网络数据获取与 UI 交互彻底分离：
 //  - 持有两个长期运行的后台线程，避免每次请求都创建/销毁线程
-//  - 实时行情线程：自主定时获取所有股票价格+五档（盘中2秒，午休60秒）
+//  - 实时行情线程：自主定时获取所有股票价格+五档+内外盘（盘中2秒，午休60秒），并定时抓取关注股票的逐笔成交
 //  - 图表线程：处理即时任务/集合竞价/后台任务/图表定时获取（分时/K线/IOPV）
 //  - 两个线程独立运行，互不阻塞
 //  - 切换股票时调用 SetFocusStockId，图表线程自动重置计时器并立即获取新股数据
@@ -25,11 +27,6 @@ public:
 	void Start();
 	// 通知所有工作线程退出并等待其结束（在主线程退出前调用）
 	void Stop();
-
-	// 启动外部共享内存程序（getPrice.exe）
-	void StartExternalProcess();
-	// 关闭外部共享内存程序
-	void StopExternalProcess();
 
 	// 投递一个常规任务到工作线程（用于日K线等一次性请求）
 	// 线程未启动、正在退出或当前正忙于执行同类任务时，忽略本次请求
@@ -55,8 +52,10 @@ public:
 	// 由调用方（Run/RunRealtime/外部PostTask lambda）在工作线程中调用
 	// 每个方法完成"获取→解析→存储"的完整流程
 
-	// 实时行情（HTTP）：onlyNonAG=true 仅获取非A股（A股由共享内存提供）
-	void FetchRealtimeByHttp(bool onlyNonAG);
+	// 实时行情（新浪，含五档）+ 内外盘（腾讯）
+	void FetchRealtimeByHttp();
+	// 逐笔成交明细（东方财富）：抓取关注股票并写入数据库，供净流入图/盘口/明细使用
+	void FetchTransactions();
 	// 集合竞价（腾讯，仅A股）
 	void FetchCallAuction();
 	// 分时图（新浪）
@@ -89,10 +88,6 @@ private:
 	static UINT RealtimeThreadProc(LPVOID pParam);
 	void RunRealtime();
 
-	// 共享内存行情数据到达回调（在 CTdxTcpClient 监听线程中被调用）
-	// 更新 DataManager + 限频触发 HTTP 补充（港股等非A股数据）
-	void OnQuotesReceived(const std::vector<QuoteItem>& items);
-
 	// 各图表数据类型的获取间隔（秒）
 	static time_t GetChartInterval(int type);
 	// 各图表数据类型的上次获取时间
@@ -109,8 +104,17 @@ private:
 	static const time_t REALTIME_INTERVAL_TRADING = 2;	// 盘中实时行情间隔（秒）
 	static const time_t REALTIME_INTERVAL_LUNCH = 60;	// 午休期间间隔（秒）
 
-	// HTTP 补充（港股等非A股数据）的上次触发时间，用于限频
-	time_t m_last_http_supplement = 0;
+	// 逐笔成交抓取状态（按股票代码保存，用于计算增量范围）
+	struct TickFetchState
+	{
+		std::string date;            // 已抓取的交易日 YYYY-MM-DD
+		std::string lastTimeKey;     // 最后一条成交的时间（HH:MM:SS）
+		double lastPrice{ 0.0 };
+		STOCK::Volume lastVol{ 0 };
+		int lastBuyOrSell{ 2 };
+		bool hasLast{ false };
+	};
+	std::map<std::wstring, TickFetchState> m_tick_states;
 
 	mutable std::mutex m_mutex;
 	std::condition_variable m_cv;
@@ -143,10 +147,4 @@ private:
 	// 实时行情线程
 	HANDLE m_realtime_thread_handle{ nullptr };
 	class CWinThread* m_realtime_pThread{ nullptr };
-
-	// 外部共享内存进程
-	HANDLE m_hExternalProcess{ nullptr };
-	DWORD m_dwExternalPid{ 0 };
-	HANDLE m_hJob{ nullptr };		// Job Object，确保子进程随主进程一起终止
-	HANDLE m_hStartMutex{ nullptr };	// 跨进程互斥体，防止多个TM进程重复启动getPrice.exe
 };

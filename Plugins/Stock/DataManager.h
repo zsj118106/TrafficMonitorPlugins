@@ -7,7 +7,6 @@
 #include "resource.h"
 #include "StockDef.h"
 #include "StockDbManager.h"
-#include "TdxTcpClient.h"
 #include <mutex>
 #include "Common.h"
 
@@ -76,12 +75,12 @@ public:
 
 	// ===== 数据存储/更新方法 =====
 	// 由 CStockFetchThread 获取到数据后调用，DataManager 仅负责解析/存储，不发起任何网络请求
-	// 共享内存A股实时行情：将 QuoteItem 列表写入股票数据，返回有效条目数（>0 表示成功）
-	int UpdateRealtimeFromQuotes(const std::vector<QuoteItem>& items);
-	// 实时行情（新浪）：解析响应并写入
+	// 实时行情（新浪，含五档）：解析响应并写入
 	void ApplyRealtimeData(const std::vector<std::wstring>& codes, const std::string& resp);
 	// 内外盘（腾讯）
 	void ApplyInnerOuterData(const std::string& resp);
+	// 逐笔成交明细：replaceAll=true 时按(code, 今日)覆盖写入，否则仅追加（调用方保证不重复）
+	void ApplyTransactions(const std::wstring& code, const std::vector<STOCK::Transaction>& ticks, bool replaceAll);
 	// 集合竞价（腾讯）
 	void ApplyCallAuctionData(const std::string& resp);
 	// 分时图：ok=true 解析并缓存，ok=false 清空旧数据（请求失败时）

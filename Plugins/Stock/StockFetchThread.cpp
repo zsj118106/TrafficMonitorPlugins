@@ -1,4 +1,4 @@
-#include "pch.h"
+﻿#include "pch.h"
 #include "StockFetchThread.h"
 #include "DataManager.h"
 #include "Common.h"
@@ -7,8 +7,7 @@
 #include "FloatingWnd.h"
 #include <afxwin.h>
 #include <afxinet.h>
-#include <shlwapi.h>
-#include <tlhelp32.h>
+#include <cmath>
 
 // 图表数据类型索引（与 m_chart_last_fetch 数组对应）
 // 按间隔从短到长排列，遍历时从前往后即可保证短间隔任务优先
@@ -37,159 +36,6 @@ CStockFetchThread::~CStockFetchThread()
 	Stop();
 }
 
-void CStockFetchThread::StartExternalProcess()
-{
-	if (m_hExternalProcess != nullptr)
-	{
-		CCommon::WriteLog(L"[ExternalProcess] 已有进程在运行，跳过", g_data.m_log_path.c_str());
-		return;
-	}
-
-	// 检查系统中是否已有 getPrice.exe 进程在运行（防止残留进程导致重复启动）
-	{
-		HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-		if (hSnap != INVALID_HANDLE_VALUE)
-		{
-			PROCESSENTRY32W pe{};
-			pe.dwSize = sizeof(pe);
-			if (Process32FirstW(hSnap, &pe))
-			{
-				do
-				{
-					if (_wcsicmp(pe.szExeFile, L"getPrice.exe") == 0)
-					{
-						m_dwExternalPid = pe.th32ProcessID;
-						// 打开进程句柄，以便 StopExternalProcess 能正确关闭它
-						m_hExternalProcess = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
-						if (m_hExternalProcess != nullptr)
-						{
-							CCommon::WriteLog(L"[ExternalProcess] 发现已有getPrice.exe进程，已接管管理", g_data.m_log_path.c_str());
-						}
-						else
-						{
-							CCommon::WriteLog(L"[ExternalProcess] 发现已有getPrice.exe进程，但无法打开句柄，跳过启动", g_data.m_log_path.c_str());
-						}
-						CloseHandle(hSnap);
-						return;
-					}
-				} while (Process32NextW(hSnap, &pe));
-			}
-			CloseHandle(hSnap);
-		}
-	}
-
-	// 跨进程互斥：TrafficMonitor 可能有多个进程加载插件，确保只启动一次 getPrice.exe
-	HANDLE hMutex = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\StockGetPriceStartMutex");
-	if (hMutex != nullptr)
-	{
-		// 互斥体已存在，说明另一个进程已经启动了 getPrice.exe
-		CCommon::WriteLog(L"[ExternalProcess] 其他进程已启动getPrice，跳过", g_data.m_log_path.c_str());
-		CloseHandle(hMutex);
-		return;
-	}
-
-	// 创建互斥体（首次创建），用于标记 getPrice.exe 已被某个进程启动
-	hMutex = CreateMutexW(nullptr, TRUE, L"Local\\StockGetPriceStartMutex");
-	if (hMutex == nullptr)
-	{
-		CCommon::WriteLog(L"[ExternalProcess] 创建互斥体失败，跳过", g_data.m_log_path.c_str());
-		return;
-	}
-	// 保存互斥体句柄，Stop 时释放
-	m_hStartMutex = hMutex;
-
-	// 获取当前DLL所在目录
-	wchar_t dllPath[MAX_PATH]{};
-	HMODULE hMod = nullptr;
-	if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-		(LPCWSTR)&CStockFetchThread::Instance, &hMod))
-	{
-		CCommon::WriteLog(L"[ExternalProcess] GetModuleHandleEx 失败", g_data.m_log_path.c_str());
-		return;
-	}
-	GetModuleFileNameW(hMod, dllPath, MAX_PATH);
-	// 去掉文件名，保留目录
-	PathRemoveFileSpecW(dllPath);
-
-	// 拼接 getPrice.exe 路径
-	std::wstring exePath = std::wstring(dllPath) + L"\\getPrice.exe";
-
-	if (!PathFileExistsW(exePath.c_str()))
-	{
-		CCommon::WriteLog(L"[ExternalProcess] getPrice.exe 不存在，跳过", g_data.m_log_path.c_str());
-		return;
-	}
-
-	// 创建 Job Object，确保 PyInstaller 子进程随主进程一起终止
-	m_hJob = CreateJobObjectW(nullptr, nullptr);
-	if (m_hJob == nullptr)
-	{
-		wchar_t logBuf[128]{};
-		swprintf_s(logBuf, L"[ExternalProcess] CreateJobObject 失败, 错误码=%u", GetLastError());
-		CCommon::WriteLog(logBuf, g_data.m_log_path.c_str());
-		return;
-	}
-	JOBOBJECT_BASIC_LIMIT_INFORMATION jbli{};
-	jbli.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-	SetInformationJobObject(m_hJob, JobObjectBasicLimitInformation, &jbli, sizeof(jbli));
-
-	STARTUPINFOW si{};
-	si.cb = sizeof(si);
-	PROCESS_INFORMATION pi{};
-	// CREATE_NO_WINDOW 抑制控制台窗口，CREATE_SUSPENDED 先挂起以便加入Job后再恢复
-	if (CreateProcessW(exePath.c_str(), nullptr, nullptr, nullptr, FALSE,
-		CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, dllPath, &si, &pi))
-	{
-		// 将主进程加入 Job，PyInstaller 创建的子进程会自动继承 Job
-		AssignProcessToJobObject(m_hJob, pi.hProcess);
-		ResumeThread(pi.hThread);
-
-		m_hExternalProcess = pi.hProcess;
-		m_dwExternalPid = pi.dwProcessId;
-		CloseHandle(pi.hThread);
-	}
-	else
-	{
-		wchar_t logBuf[128]{};
-		swprintf_s(logBuf, L"[ExternalProcess] CreateProcess 失败, 错误码=%u", GetLastError());
-		CCommon::WriteLog(logBuf, g_data.m_log_path.c_str());
-		CloseHandle(m_hJob);
-		m_hJob = nullptr;
-	}
-}
-
-void CStockFetchThread::StopExternalProcess()
-{
-	if (m_hExternalProcess == nullptr)
-		return;
-
-	// 关闭 Job Object 句柄，JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 会自动终止 Job 内所有进程
-	// 包括 PyInstaller 引导进程及其创建的 Python 子进程
-	if (m_hJob != nullptr)
-	{
-		CloseHandle(m_hJob);
-		m_hJob = nullptr;
-	}
-	else
-	{
-		// 接管的残留进程没有 Job Object，需要手动终止
-		TerminateProcess(m_hExternalProcess, 0);
-	}
-
-	// 等待主进程退出
-	WaitForSingleObject(m_hExternalProcess, 2000);
-	CloseHandle(m_hExternalProcess);
-	m_hExternalProcess = nullptr;
-	m_dwExternalPid = 0;
-
-	// 释放跨进程互斥体，允许后续重新启动 getPrice.exe
-	if (m_hStartMutex != nullptr)
-	{
-		CloseHandle(m_hStartMutex);
-		m_hStartMutex = nullptr;
-	}
-}
-
 void CStockFetchThread::Start()
 {
 	if (m_started.exchange(true))
@@ -201,15 +47,6 @@ void CStockFetchThread::Start()
 	AFX_MANAGE_STATE(AfxGetStaticModuleState());
 
 	m_stopping = false;
-
-	// 启动外部共享内存程序
-	StartExternalProcess();
-
-	// 注册共享内存行情回调并启动监听线程（被动等待事件，零延迟）
-	g_tdx_client.SetQuotesCallback([this](const std::vector<QuoteItem>& items) {
-		OnQuotesReceived(items);
-	});
-	g_tdx_client.StartListening(g_data.m_log_path);
 
 	// 启动图表线程（即时任务/集合竞价/后台任务/图表定时获取）
 	CWinThread* pThread = AfxBeginThread(ThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
@@ -284,11 +121,7 @@ void CStockFetchThread::Stop()
 	m_realtime_pThread = nullptr;
 	m_realtime_last_fetch = 0;
 
-	// 停止共享内存监听线程（阻塞等待退出）
-	g_tdx_client.StopListening();
-
-	// 关闭外部共享内存程序
-	StopExternalProcess();
+	m_tick_states.clear();
 }
 
 void CStockFetchThread::PostTask(Task task)
@@ -614,7 +447,8 @@ void CStockFetchThread::RunRealtime()
 {
 	AFX_MANAGE_STATE(AfxGetStaticModuleState());
 
-	time_t lastReconnectAttempt = 0;
+	time_t lastFetch = 0;
+	time_t lastTickFetch = 0;
 
 	while (true)
 	{
@@ -625,9 +459,19 @@ void CStockFetchThread::RunRealtime()
 		bool bFullDay = g_data.m_setting_data.m_full_day == 1;
 		bool bHttpFetch = bTradingSession || bFullDay;
 
-		// ===== 非交易时段：等待，但可被 Stop 唤醒 =====
+		// ===== 非交易时段：收盘后仍补齐一次当日逐笔，其余时间等待（可被 Stop 唤醒） =====
 		if (!bHttpFetch)
 		{
+			time_t closeNow = time(nullptr);
+			tm closeTm = {};
+			localtime_s(&closeTm, &closeNow);
+			// 15:00~24:00 之间每分钟尝试一次：当日页面不再变化，抓满后只会命中一次重叠页+一个空页
+			if (closeTm.tm_hour >= 15 && closeNow - lastTickFetch >= 60)
+			{
+				FetchTransactions();
+				lastTickFetch = time(nullptr);
+			}
+
 			std::unique_lock<std::mutex> lock(m_realtime_mutex);
 			if (m_stopping.load())
 				return;
@@ -638,13 +482,6 @@ void CStockFetchThread::RunRealtime()
 		// ===== 交易/全日时段：通过 HTTP 获取数据 =====
 		time_t now = time(nullptr);
 		time_t interval = bTradingSession ? REALTIME_INTERVAL_TRADING : REALTIME_INTERVAL_LUNCH;
-
-		// 共享内存未连接时，定期尝试重连（Python 端可能后启动）
-		if (!g_tdx_client.IsListening() && now - lastReconnectAttempt >= 5)
-		{
-			lastReconnectAttempt = now;
-			g_tdx_client.StartListening(g_data.m_log_path);
-		}
 
 		if (g_data.m_setting_data.m_stock_codes.empty())
 		{
@@ -661,15 +498,15 @@ void CStockFetchThread::RunRealtime()
 			continue;
 		}
 
-		// HTTP 补充限频：
-		// - 共享内存已连接：只获取港股（非A股），共享内存负责A股
-		// - 共享内存未连接：获取所有数据（含A股）
-		time_t elapsed = now - m_last_http_supplement;
+		time_t elapsed = now - lastFetch;
 		if (elapsed >= interval)
 		{
-			FetchRealtimeByHttp(g_tdx_client.IsListening());
-			m_last_http_supplement = time(nullptr);
-			m_realtime_last_fetch = m_last_http_supplement;
+			FetchRealtimeByHttp();
+			// 逐笔成交仅在连续竞价/收盘后时段抓取，避免盘前拿到上一交易日数据
+			//if (CCommon::GetTradingMinute(now) >= 0)
+			FetchTransactions();
+			lastFetch = time(nullptr);
+			m_realtime_last_fetch = lastFetch;
 			continue;
 		}
 
@@ -681,20 +518,10 @@ void CStockFetchThread::RunRealtime()
 	}
 }
 
-void CStockFetchThread::OnQuotesReceived(const std::vector<QuoteItem>& items)
-{
-	// 监听线程回调：仅更新 DataManager（线程安全，内部有锁）
-	// HTTP 补充（港股等非A股数据）由 RunRealtime 统一限频调度
-	g_data.UpdateRealtimeFromQuotes(items);
-	m_realtime_last_fetch = time(nullptr);
-	// 通知浮动窗口盘口数据更新
-	Stock::Instance().NotifyFloatingWndOrderBookUpdate();
-}
-
 // ===== 数据获取编排方法实现（fetcher + apply）=====
 // 每个方法完成"获取→解析→存储"的完整流程，由工作线程调用
 
-void CStockFetchThread::FetchRealtimeByHttp(bool onlyNonAG)
+void CStockFetchThread::FetchRealtimeByHttp()
 {
 	const auto& codes = g_data.m_setting_data.m_stock_codes;
 	if (codes.empty())
@@ -703,19 +530,83 @@ void CStockFetchThread::FetchRealtimeByHttp(bool onlyNonAG)
 		return;
 	}
 
-	// 实时行情（新浪）
+	// 实时行情（新浪，含五档盘口）
 	std::vector<std::wstring> outCodes;
 	std::string resp;
-	if (g_http_fetcher.FetchRealtimeHtml(codes, onlyNonAG, outCodes, resp))
+	if (g_http_fetcher.FetchRealtimeHtml(codes, outCodes, resp))
 		g_data.ApplyRealtimeData(outCodes, resp);
 
-	// 内外盘（腾讯）：onlyNonAG=true 时 includeAG=false（仅非A股），反之含A股
+	// 内外盘（腾讯）
 	std::string ioResp;
-	if (g_http_fetcher.FetchInnerOuterHtml(codes, !onlyNonAG, ioResp))
+	if (g_http_fetcher.FetchInnerOuterHtml(codes, ioResp))
 		g_data.ApplyInnerOuterData(ioResp);
 
 	// 通知浮动窗口盘口数据更新
 	Stock::Instance().NotifyFloatingWndOrderBookUpdate();
+}
+
+// 逐笔成交明细：抓取关注股票最近成交并写入数据库
+//  - 当日首次抓取（或找不到上次锚点）时整天覆盖写入，其余情况只追加新增部分
+//  - 数据供净流入图、盘口逐档累计成交量、成交明细等界面按分钟聚合使用
+void CStockFetchThread::FetchTransactions()
+{
+	std::wstring code = GetFocusStockId();
+	if (code.empty())
+		return;
+
+	const std::string today = CCommon::get_stock_trade_date();
+	TickFetchState state;
+	auto stateIt = m_tick_states.find(code);
+	if (stateIt != m_tick_states.end())
+		state = stateIt->second;
+
+	bool firstToday = (state.date != today || !state.hasLast);
+
+	std::vector<STOCK::Transaction> ticks;
+	if (!g_http_fetcher.FetchTransactions(code, ticks))
+		return;
+
+	size_t startIdx = 0;
+	if (!firstToday)
+	{
+		// 从后往前找与上次最后一条相同的成交，作为增量起点
+		int anchor = -1;
+		for (int i = static_cast<int>(ticks.size()) - 1; i >= 0; --i)
+		{
+			const auto& t = ticks[i];
+			if (t.timeKey == state.lastTimeKey && t.buyOrSell == state.lastBuyOrSell
+				&& t.vol == state.lastVol && fabs(t.price - state.lastPrice) < 1e-6)
+			{
+				anchor = i;
+				break;
+			}
+		}
+		// 找不到锚点（断点/长时间未抓取/分页滚动）时从整批追加：靠唯一索引去重，不覆盖已有数据
+		startIdx = (anchor < 0) ? 0 : static_cast<size_t>(anchor) + 1;
+	}
+
+	if (firstToday)
+	{
+		g_data.ApplyTransactions(code, ticks, true);
+	}
+	else if (startIdx < ticks.size())
+	{
+		std::vector<STOCK::Transaction> increment(ticks.begin() + startIdx, ticks.end());
+		g_data.ApplyTransactions(code, increment, false);
+	}
+	else
+	{
+		return;   // 无新增成交
+	}
+
+	TickFetchState& newState = m_tick_states[code];
+	newState = state;
+	newState.date = today;
+	newState.lastTimeKey = ticks.back().timeKey;
+	newState.lastPrice = ticks.back().price;
+	newState.lastVol = ticks.back().vol;
+	newState.lastBuyOrSell = ticks.back().buyOrSell;
+	newState.hasLast = true;
 }
 
 void CStockFetchThread::FetchCallAuction()
@@ -819,7 +710,7 @@ void CStockFetchThread::FetchChipDistribution(const std::wstring& code)
 void CStockFetchThread::FetchAllData()
 {
 	// 初始化时获取一次实时行情和集合竞价数据
-	FetchRealtimeByHttp(false);
+	FetchRealtimeByHttp();
 	FetchCallAuction();
 
 	// 预加载所有股票的日K线、基础数据和筹码分布
@@ -833,7 +724,7 @@ void CStockFetchThread::FetchAllData()
 			FetchMin5KLine(code, 250);
 		if (!g_data.HasKLineCache(code, STOCK::Period::MIN30))
 			FetchMin30KLine(code, 250);
-		if (CCommon::IsFundCode(code) )
+		if (CCommon::IsFundCode(code))
 			FetchFundIOPV(code);
 		FetchStockBasic(code);
 		FetchChipDistribution(code);
@@ -843,6 +734,6 @@ void CStockFetchThread::FetchAllData()
 	std::wstring focusId = GetFocusStockId();
 	if (!focusId.empty())
 	{
-		FetchTimeline(focusId);		
+		FetchTimeline(focusId);
 	}
 }

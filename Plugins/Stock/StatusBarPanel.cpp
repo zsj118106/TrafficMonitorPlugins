@@ -54,7 +54,7 @@ void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtim
 			relatedIndexColor = idxColor;
 		}
 	}
-	else if (realtimeData.code == L"sh513770")
+	else if (realtimeData.code == L"sh513330" || realtimeData.code == L"sh513770")
 	{
 		std::wstring idxCode = L"rt_hkHSTECH";
 		auto indexData = g_data.GetStockData(idxCode);

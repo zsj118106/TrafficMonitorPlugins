@@ -274,7 +274,6 @@
     <ClInclude Include="SmartSignalTestDlg.h" />
     <ClInclude Include="StockFetchThread.h" />
     <ClInclude Include="StockHttpFetcher.h" />
-    <ClInclude Include="TdxTcpClient.h" />
     <ClInclude Include="framework.h" />
     <ClInclude Include="LocalHttpProxy.h" />
     <ClInclude Include="ManagerDialog.h" />
@@ -312,7 +311,6 @@
     <ClCompile Include="SmartSignalTestDlg.cpp" />
     <ClCompile Include="StockFetchThread.cpp" />
     <ClCompile Include="StockHttpFetcher.cpp" />
-    <ClCompile Include="TdxTcpClient.cpp" />
     <ClCompile Include="ManagerDialog.cpp" />
     <ClCompile Include="NetFetch.cpp" />
     <ClCompile Include="OptionsDlg.cpp" />

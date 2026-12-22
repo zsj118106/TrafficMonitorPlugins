@@ -219,7 +219,7 @@ void STOCK::StockData::SaveOrderBookSnapshot()
 }
 
 // 将存在排队监视规则的档位行入库（每10秒，秒级时间戳）
-// 累计成交量从 tick_trade 聚合（与盘口口径一致，ETF价÷10还原）
+// 累计成交量从 tick_trade 聚合（逐笔成交价格已是真实价格，与盘口档位价格同口径）
 void STOCK::StockData::SaveOrderBookSnapshotWatched(
 	const std::shared_ptr<STOCK::StockData>& stockData, time_t now)
 {
@@ -229,12 +229,10 @@ void STOCK::StockData::SaveOrderBookSnapshotWatched(
 	std::map<double, std::pair<long long, long long>> priceCumVol;
 	if (!info.code.empty())
 	{
-		bool isEtf = info.IsETF();
 		auto stats = g_data.GetDbManager().LoadPriceVolumeStats(info.code, CCommon::get_stock_trade_date());
 		for (const auto& s : stats)
 		{
-			double realPrice = isEtf ? (s.price / 10.0) : s.price;
-			auto& volPair = priceCumVol[realPrice];
+			auto& volPair = priceCumVol[s.price];
 			if (s.buyOrSell == 0)      volPair.first = s.vol;
 			else if (s.buyOrSell == 1) volPair.second = s.vol;
 		}

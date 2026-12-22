@@ -391,6 +391,7 @@ COLORREF CCommon::GetProfitLossColor(double percent)
 
 bool CCommon::IsMarketSession()
 {
+	return true;
 	SYSTEMTIME now;
 	GetLocalTime(&now);
 	// 周六日休市

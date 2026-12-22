@@ -318,7 +318,7 @@ void Stock::SendStockInfoRequest()
 		}
 
 		// 仅执行网络数据获取，不进行任何 UI 交互
-		CStockFetchThread::Instance().FetchRealtimeByHttp(false);
+		CStockFetchThread::Instance().FetchRealtimeByHttp();
 		});
 }
 
