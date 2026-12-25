@@ -13,7 +13,7 @@ from datetime import datetime
 # ===================== HTTP 行情通道（替代已失效的通达信 TCP 协议） =====================
 # 背景：通达信 7709 服务器的 0x053E(五档快照)/0x052D(K线)/0x0FC5(分笔) 已拒绝旧版客户端，
 #       返回"合法但零长度"的数据体，pytdx 解析为 []。连接照常成功，故无法靠换服务器自愈。
-# 方案：快照走腾讯 qt.gtimg.cn（含五档/内外盘/成交额），分笔走东方财富 push2 details。
+# 方案：快照走腾讯 qt.gtimg.cn（含五档/内外盘/成交额），分笔接口已停用。
 #       对外接口与 pytdx.TdxHq_API 完全一致，共享内存组包与 MFC 侧代码无需任何改动。
 # ======================================================================================
 HTTP_TIMEOUT = (3.05, 5)
@@ -89,51 +89,8 @@ class HttpQuoteAPI(object):
         return out
 
     def get_transaction_data(self, market, code, start, count):
-        """分笔成交（最新在末尾）。返回时间升序，字段与 pytdx 一致。"""
-        count = max(1, min(int(count), 8000))
-        try:
-            r = _http_session.get(
-                "https://push2.eastmoney.com/api/qt/stock/details/get",
-                params={
-                    "secid": "%d.%s" % (1 if int(market) == 1 else 0, code),
-                    "fields1": "f1,f2,f3,f4",
-                    "fields2": "f51,f52,f53,f54,f55",
-                    "pos": -count,
-                    "ut": "fa5fd1943c7b386f172d6893dbfba10b",
-                    "_": int(time.time() * 1000),
-                },
-                timeout=HTTP_TIMEOUT,
-            )
-            js = r.json()
-        except Exception as e:
-            self.last_error = "details: %s" % e
-            return None
-
-        data = (js or {}).get("data") or {}
-        rows = data.get("details") or []
-        if not rows:
-            return []
-
-        res = []
-        for line in rows:
-            p = line.split(",")
-            if len(p) < 5:
-                continue
-            tm = p[0].strip()              # 形如 "13:18:46"，保留秒
-            price = _hf(p[1])
-            vol = _hi(p[2])                # 单位：手
-            bs = _hi(p[4])
-            # 东财方向 1=主动买 2=主动卖 -> pytdx: 0=买 1=卖 2=中性
-            buyorsell = 0 if bs == 1 else (1 if bs == 2 else 2)
-            res.append({
-                "time": tm,
-                "price": price,
-                "vol": vol,
-                "buyorsell": buyorsell,
-                "num": vol,
-                "last_close": _hf(data.get("prePrice")),
-            })
-        return res
+        """分笔成交接口已停用（原东方财富 push2 details 已移除），返回空列表。"""
+        return []
 
     # ---------------- 内部实现 ----------------
     @staticmethod

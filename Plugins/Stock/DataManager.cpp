@@ -137,8 +137,6 @@ void CDataManager::LoadConfig(const std::wstring& config_dir)
 	m_setting_data.m_color_with_price = ini.GetBool(L"config", L"color_with_price", true);
 	m_setting_data.m_kline_width = ini.GetInt(L"config", L"kline_width", 450);
 	m_setting_data.m_kline_height = ini.GetInt(L"config", L"kline_height", 210);
-	m_setting_data.m_use_socks5_proxy = ini.GetBool(L"config", L"use_socks5_proxy", false);
-	m_setting_data.m_socks5_proxy = ini.GetString(L"config", L"socks5_proxy", L"");
 
 	// 加载每个股票的关注价格
 	m_stock_alert_prices.clear();
@@ -197,7 +195,6 @@ void CDataManager::LoadConfig(const std::wstring& config_dir)
 	m_db_mgr.Init(m_config_path);
 	m_db_mgr.CleanExpiredData();
 	LoadEstimateRules();   // 启动恢复预估排队规则到内存（重启不丢）
-	LoadTodayInnerOuterSnapshots();
 	LoadChipDistributions();
 	LoadStockBasicData();
 	LoadTimelineCache();
@@ -214,11 +211,6 @@ void CDataManager::LoadConfig(const std::wstring& config_dir)
 bool CDataManager::SaveTradeRecord(const std::wstring& stockCode, const std::wstring& stockName, int tradeType, const std::wstring& time, double price, double amount, double totalAmount, double fee, double total)
 {
 	return m_db_mgr.SaveTradeRecord(stockCode, stockName, tradeType, time, price, amount, totalAmount, fee, total);
-}
-
-bool CDataManager::SaveInnerOuterSnapshot(const std::wstring& stockCode, time_t timestamp, STOCK::Volume innerVolume, STOCK::Volume outerVolume)
-{
-	return m_db_mgr.SaveInnerOuterSnapshot(stockCode, timestamp, innerVolume, outerVolume);
 }
 
 bool CDataManager::SaveOrderBookSnapshot(const std::wstring& stockCode, const STOCK::OrderBookSnapshotRecord& record)
@@ -438,66 +430,6 @@ void CDataManager::LoadEstimateRules()
 	}
 }
 
-void CDataManager::LoadTodayInnerOuterSnapshots()
-{
-	if (!m_db_mgr.IsOpen()) return;
-
-	SYSTEMTIME st;
-	GetLocalTime(&st);
-	std::tm nowTm = {};
-	nowTm.tm_year = st.wYear - 1900;
-	nowTm.tm_mon = st.wMonth - 1;
-	nowTm.tm_mday = st.wDay;
-	time_t nowTime = std::mktime(&nowTm);
-	if (nowTime <= 0) return;
-	// 加载最近2天的数据，覆盖跨0点场景
-	time_t startTime = nowTime - 24 * 60 * 60;
-
-	for (const auto& code : m_setting_data.m_stock_codes)
-	{
-		auto stockData = GetStockData(code);
-		if (!stockData) continue;
-		stockData->ClearVolumePools();
-
-		auto snapshots = m_db_mgr.LoadInnerOuterSnapshots(code, startTime);
-		// 数据库快照为10秒间隔，需按2秒间隔线性插值填充，使采样池数据连续
-		for (size_t si = 0; si < snapshots.size(); ++si)
-		{
-			time_t timestamp = std::get<0>(snapshots[si]);
-			STOCK::Volume innerVolume = std::get<1>(snapshots[si]);
-			STOCK::Volume outerVolume = std::get<2>(snapshots[si]);
-			int tradingMinute = CCommon::GetTradingMinute(timestamp);
-			if (tradingMinute >= 0)
-			{
-				// 先入池当前快照
-				stockData->AddVolumeSample(timestamp, innerVolume, outerVolume);
-				// 如果有下一条快照，在两者之间按2秒间隔插值填充
-				if (si + 1 < snapshots.size())
-				{
-					time_t nextTimestamp = std::get<0>(snapshots[si + 1]);
-					STOCK::Volume nextInner = std::get<1>(snapshots[si + 1]);
-					STOCK::Volume nextOuter = std::get<2>(snapshots[si + 1]);
-					time_t gap = nextTimestamp - timestamp;
-					if (gap > 2 && gap <= 600)  // 间隔合理（2秒~10分钟）才插值
-					{
-						int steps = static_cast<int>((gap - 2) / 2);  // 中间需要插入的点数
-						for (int k = 1; k <= steps; ++k)
-						{
-							time_t t = timestamp + k * 2;
-							double frac = static_cast<double>(k * 2) / gap;
-							STOCK::Volume interpInner = innerVolume + static_cast<STOCK::Volume>((nextInner - innerVolume) * frac);
-							STOCK::Volume interpOuter = outerVolume + static_cast<STOCK::Volume>((nextOuter - outerVolume) * frac);
-							stockData->AddVolumeSample(t, interpInner, interpOuter);
-						}
-					}
-				}
-			}
-			stockData->info.innerVolume = innerVolume;
-			stockData->info.outerVolume = outerVolume;
-		}
-	}
-}
-
 void CDataManager::SaveConfig()
 {
 	if (!m_config_path.empty())
@@ -510,8 +442,6 @@ void CDataManager::SaveConfig()
 		ini.WriteBool(L"config", L"color_with_price", m_setting_data.m_color_with_price);
 		ini.WriteInt(L"config", L"kline_width", m_setting_data.m_kline_width);
 		ini.WriteInt(L"config", L"kline_height", m_setting_data.m_kline_height);
-		ini.WriteBool(L"config", L"use_socks5_proxy", m_setting_data.m_use_socks5_proxy);
-		ini.WriteString(L"config", L"socks5_proxy", m_setting_data.m_socks5_proxy);
 
 		// 保存每个股票的关注价格到 CIniHelper 缓冲区
 		for (const auto& alert : m_stock_alert_prices)
@@ -678,16 +608,6 @@ void CDataManager::ApplyTransactions(const std::wstring& code,
 void CDataManager::ApplyRealtimeData(const std::vector<std::wstring>& codes, const std::string& resp)
 {
 	stockMarket.LoadRealtimeDataByJson(resp, codes);
-}
-
-void CDataManager::ApplyInnerOuterData(const std::string& resp)
-{
-	stockMarket.LoadInnerOuterData(resp);
-}
-
-void CDataManager::ApplyCallAuctionData(const std::string& resp)
-{
-	stockMarket.LoadCallAuctionData(resp);
 }
 
 void CDataManager::ApplyTimeline(const std::wstring& code, const std::string& resp, bool ok)

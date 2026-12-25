@@ -7,18 +7,6 @@
 #include <limits>
 #include <cmath>
 
-// 静态成员定义
-const COLORREF COrderBookPanel::NET_RATIO_RED_COLORS[] = {
-	RGB(240, 40, 40),   // 0-30
-	RGB(180, 50, 50),   // 30-60
-	RGB(130, 20, 40)    // 60以上
-};
-const COLORREF COrderBookPanel::NET_RATIO_GREEN_COLORS[] = {
-	RGB(40, 240, 40),  // 0~30 浅亮绿（弱多）
-	RGB(50, 180, 50),  // 30~60 中草绿（中多）
-	RGB(20, 130, 40)   // 60以上 深墨绿（强多）
-};
-
 // 量（手）统一格式化：绝对值>=1万折算为"万"并保留2位小数，不足1万原样输出
 static CString FormatVolWan(long long v)
 {
@@ -43,6 +31,13 @@ static CString FormatNetLots(long long net)
 	return s;
 }
 
+// 盘口最高/最低行与下方净流入、成交明细行统一字号：按统一行高先取82%再缩85%（下限8px）
+static int CalcDetailFontHeight(int rowH)
+{
+	const int compactH = max(6, static_cast<int>(rowH * 0.82));
+	return max(8, MulDiv(compactH, 85, 100));
+}
+
 // ============================================================================
 // 纯渲染层主入口：只读 MarketOrderBook 缓存数据，不做数据查询/计算
 // ============================================================================
@@ -51,10 +46,10 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	const std::vector<STOCK::KLinePoint>& klineData,
 	UIViewMode viewMode)
 {
-	// 精简版布局（11行）：
-	// 0=最高/最低, 1-5=卖五~卖一, (选线分割不占行，在卖一与买一之间), 6-10=买一~买五
+	// 精简版布局（12行）：
+	// 0=最高, 1-5=卖五~卖一, 6-10=买一~买五, 11=最低（卖一与买一之间有不占行的分隔横线）
 	// 累计净流入/分钟明细/区间净流入已移除，该区域改由右侧关联股票面板占用
-	const int totalRows = 11;
+	const int totalRows = 12;
 	const int headerHeight = g_data.RDPI(26);   // 仅主标题栏，盘口标题栏紧贴其下方
 	const int obTitleH = g_data.RDPI(16);
 	const int topOffset = headerHeight + obTitleH;
@@ -84,6 +79,9 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	// 缓存布局供双击命中测试复用（与绘制共用同一套RowY/RowH公式）
 	m_layout = lc;
 	m_layoutValid = true;
+	// 最高/最低/净流入/成交明细共用的统一字号：以盘口行高为唯一基准，
+	// 下方区域自身行高因整除可能比盘口小1px，不能用它算字号
+	m_detailFontH = CalcDetailFontHeight(rowHeight);
 
 	// 行较密，整体使用紧凑字体，避免S5-B5/明细/净流入各行文字相互挤压
 	// 注意：不能继承内存DC当前字体再改lfHeight——其默认字体是System点阵字体，
@@ -104,7 +102,7 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 		return;
 	}
 
-	// 0: 最高/最低（直接使用模型预格式化文本）
+	// 0: 最高、11: 最低（直接使用模型预格式化文本）
 	DrawHighLow(memDC, lc, book);
 	STOCK::Volume maxVol = 0;
 	std::vector<OrderBookRow> askRows;
@@ -150,9 +148,16 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	DrawPriceRows(memDC, lc, askRows, 1, maxVol);
 	DrawPriceRows(memDC, lc, bidRows, 6, maxVol);
 
-	// 选线分割（净比00，画在卖一与买一之间，不单独占行）
-	// 在买卖行绘制之后再画，避免被买一/卖一背景色盖住；2px线以两行边界为中线（上下各1px）
-	//DrawNetRatio00Ex(memDC, lc, book, lc.RowY(6) - 1);
+	// 卖一与买一之间的分隔横线（不占行，最后绘制避免被挂单背景色覆盖）
+	{
+		CPen* oldPen = memDC.GetCurrentPen();
+		CPen sepPen(PS_SOLID, 1, RGB(200, 200, 200));
+		memDC.SelectObject(&sepPen);
+		const int sepY = lc.RowY(6);
+		memDC.MoveTo(lc.left, sepY);
+		memDC.LineTo(lc.right, sepY);
+		memDC.SelectObject(oldPen);
+	}
 
 	memDC.SelectObject(oldDrawFont);
 
@@ -166,89 +171,60 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 
 void COrderBookPanel::DrawHighLow(CDC& memDC, const LayoutContext& lc, const MarketOrderBook& book)
 {
-	int rowY = lc.RowY(0);
-	int rowH = lc.RowH(0);
-
-	// 使用小字体
+	// 使用与下方净流入/成交明细行统一的小字号（Draw已按盘口行高缓存，直接复用）
 	CFont* oldFont = memDC.GetCurrentFont();
 	LOGFONT lf;
 	oldFont->GetLogFont(&lf);
-
-	// ===== 关键：把继承来的字体缩小 =====
-	const int kScalePercent = 85;   // 想更小就改 80 / 75 / 70
-
-	if (lf.lfHeight == 0)
-	{
-		// 极端情况：DC 字体没给出高度，按 9pt 换算像素高度
-		const int dpiY = memDC.GetDeviceCaps(LOGPIXELSY);
-		lf.lfHeight = -MulDiv(9, dpiY, 72);
-	}
-
-	// lfHeight < 0 表示字符高度，> 0 表示单元格高度，符号必须原样保留
 	const LONG sign = (lf.lfHeight < 0) ? -1 : 1;
-	LONG absH = (lf.lfHeight < 0) ? -lf.lfHeight : lf.lfHeight;
-	absH = MulDiv(absH, kScalePercent, 100);
-	if (absH < 8) absH = 8;              // 防止缩到不可读
+	LONG absH = (m_detailFontH > 0) ? m_detailFontH : CalcDetailFontHeight(lc.rowHeight);
 	lf.lfHeight = sign * absH;
-
-	if (lf.lfWidth != 0)                 // 宽度为 0 表示由系统按比例算，不要乱填
-		lf.lfWidth = MulDiv(lf.lfWidth, kScalePercent, 100);
-
 	lf.lfQuality = CLEARTYPE_QUALITY;    // 小字号下明显更清晰
-	// ==================================
 
 	CFont smallFont;
 	smallFont.CreateFontIndirect(&lf);
 	memDC.SelectObject(&smallFont);
 
-	// 使用模型预格式化的文本，不做计算
-	memDC.FillSolidRect(lc.left, rowY, lc.panelW, rowH, RGB(220, 235, 250));
-	int textY = rowY + max(0, (rowH - memDC.GetTextExtent(book.GetHighText()).cy) / 2);
-	memDC.SetTextColor(RGB(128, 0, 128));
-	memDC.TextOut(lc.textX, textY, book.GetHighText());
-	int lowW = memDC.GetTextExtent(book.GetLowText()).cx;
-	int lowX = lc.left + lc.panelW - lowW;
-	memDC.SetTextColor(RGB(0, 100, 0));
-	memDC.TextOut(lowX, textY, book.GetLowText());
+	// 使用模型预格式化的文本，不做计算；若文本超宽则继续缩小字号
+	const CString& highText = book.GetHighText();
+	const CString& lowText = book.GetLowText();
+	const int availW = lc.right - lc.textX - g_data.RDPI(2);
+	while (max(memDC.GetTextExtent(highText).cx, memDC.GetTextExtent(lowText).cx) > availW && absH > 6)
+	{
+		memDC.SelectObject(oldFont);
+		smallFont.DeleteObject();
+		--absH;
+		lf.lfHeight = sign * absH;
+		smallFont.CreateFontIndirect(&lf);
+		memDC.SelectObject(&smallFont);
+	}
+
+	// 第0行：最高价（紫色）
+	{
+		const int rowY = lc.RowY(0);
+		const int rowH = lc.RowH(0);
+		const int textY = rowY + max(0, (rowH - memDC.GetTextExtent(highText).cy) / 2);
+		memDC.FillSolidRect(lc.left, rowY, lc.panelW, rowH, RGB(220, 235, 250));
+		memDC.SetTextColor(RGB(128, 0, 128));
+		memDC.TextOut(lc.textX, textY, highText);
+	}
+
+	// 第11行：买五下方的最低价（墨绿色）
+	{
+		const int rowY = lc.RowY(11);
+		const int rowH = lc.RowH(11);
+		const int textY = rowY + max(0, (rowH - memDC.GetTextExtent(lowText).cy) / 2);
+		CPen* oldPen = memDC.GetCurrentPen();
+		CPen sepPen(PS_SOLID, 1, RGB(200, 200, 200));
+		memDC.SelectObject(&sepPen);
+		memDC.MoveTo(lc.left, rowY);
+		memDC.LineTo(lc.right, rowY);
+		memDC.SelectObject(oldPen);
+		memDC.FillSolidRect(lc.left, rowY + 1, lc.panelW, rowH - 1, RGB(220, 235, 250));
+		memDC.SetTextColor(RGB(0, 100, 0));
+		memDC.TextOut(lc.textX, textY, lowText);
+	}
 
 	memDC.SelectObject(oldFont);
-}
-
-void COrderBookPanel::DrawNetRatio00Ex(CDC& memDC, const LayoutContext& lc, const MarketOrderBook& book, int barY)
-{
-	if (!book.HasNetRatio())
-		return;
-	double ratio = book.GetNetRatio();
-
-	int barX = lc.textX + 29;
-	int barW = lc.right - barX;
-	if (barW <= 0)
-		return;
-
-	int midX = barX + barW / 2;
-	int halfW = barW / 2;
-	int fillW = static_cast<int>(std::sqrt(std::abs(ratio) / 100.0) * halfW);
-	fillW = min(fillW, halfW);
-	int dominantW = min(barW, halfW + fillW);
-
-	COLORREF redColor = NET_RATIO_RED_COLORS[GetNetRatioColorIndex(ratio)];
-	COLORREF greenColor = NET_RATIO_GREEN_COLORS[GetNetRatioColorIndex(ratio)];
-
-	if (ratio > 0)
-	{
-		memDC.FillSolidRect(barX, barY, dominantW, 2, redColor);
-		memDC.FillSolidRect(barX + dominantW, barY, barW - dominantW, 2, greenColor);
-	}
-	else if (ratio < 0)
-	{
-		memDC.FillSolidRect(barX, barY, dominantW, 2, greenColor);
-		memDC.FillSolidRect(barX + dominantW, barY, barW - dominantW, 2, redColor);
-	}
-	else
-	{
-		memDC.FillSolidRect(barX, barY, barW, 2, RGB(230, 230, 230));
-	}
-	memDC.FillSolidRect(midX - 1, barY, 2, 2, RGB(255, 255, 255));
 }
 
 // ============================================================================
@@ -380,7 +356,7 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 }
 
 // ============================================================================
-// 无关联股票时的盘口下方区域：最近10条逐笔成交，最新在最下方
+// 无关联股票时的盘口下方区域：首行净流入汇总，其后最近10条逐笔成交（3列：时间/价格/金额），最新在最下方
 // ============================================================================
 void COrderBookPanel::DrawLatestTransactions(CDC& memDC, int left, int right, int top, int height,
 	const MarketOrderBook& book)
@@ -394,78 +370,134 @@ void COrderBookPanel::DrawLatestTransactions(CDC& memDC, int left, int right, in
 
 	const auto& lines = book.GetTransLines();
 	const int rowCount = 10;
+	const int totalRows = rowCount + 1;   // 第0行：净流入汇总，第1~10行：逐笔成交
 	const int showCount = min(rowCount, static_cast<int>(lines.size()));
 	if (showCount <= 0)
 		return;
 
 	struct DisplayLine
 	{
-		CString leftText;
-		CString valueText;
+		CString timeText;    // 分钟 HH:MM，同一分钟仅首行显示
+		CString priceText;
+		CString amountText;
 		COLORREF color{ COLOR_BLACK };
 	};
 	std::vector<DisplayLine> displayLines;
 	displayLines.reserve(showCount);
 
 	// 缓存按最新在前，预先按显示顺序整理最近10条，最新成交落在最下方
+	double buyAmount = 0.0;   // 主动买入金额合计（元）
+	double sellAmount = 0.0;  // 主动卖出金额合计（元）
+	std::wstring lastMinute;
 	for (int row = 0; row < showCount; ++row)
 	{
 		const auto& t = lines[showCount - 1 - row];
 		DisplayLine line;
-		const bool isSell = (t.buyOrSell == 1);
-		line.color = isSell ? COLOR_GREEN_DOWN : COLOR_RED_UP;
-		CString timeStr(t.timeKey.c_str());
-		CString priceStr;
-		priceStr.Format(L"%.3f", t.price);
-		line.leftText = timeStr + L"  " + priceStr;
+		line.color = (t.buyOrSell == 1) ? COLOR_GREEN_DOWN : COLOR_RED_UP;
 
-		// 成交额（元）：不足1万直接显示，否则折算为万并保留2位小数
+		// 接口时间可能为 HH:MM 或 HH:MM:SS，统一截取到分钟 HH:MM；同一分钟只显示一次时间
+		const std::wstring minuteKey = t.timeKey.size() >= 5 ? t.timeKey.substr(0, 5) : t.timeKey;
+		if (minuteKey != lastMinute)
+		{
+			line.timeText = minuteKey.c_str();
+			lastMinute = minuteKey;
+		}
+
+		line.priceText.Format(L"%.3f", t.price);
+
+		// 成交额（元）：四舍五入保留1位小数；绝对值>=1万折算为"万"并保留1位小数
 		const double turnover = t.price * static_cast<double>(t.vol) * 100.0;
-		if (std::abs(turnover) >= 10000.0)
-			line.valueText.Format(L"%.2f万", turnover / 10000.0);
+		if (t.buyOrSell == 0)
+			buyAmount += turnover;
+		else if (t.buyOrSell == 1)
+			sellAmount += turnover;
+		const double amount = std::round(turnover * 10.0) / 10.0;
+		if (std::abs(amount) >= 10000.0)
+			line.amountText.Format(L"%.1f万", std::round(amount / 1000.0) / 10.0);
 		else
-			line.valueText.Format(L"%lld", static_cast<long long>(turnover));
+			line.amountText.Format(L"%.1f", amount);
 		displayLines.push_back(std::move(line));
 	}
 
+	// 这10笔成交的净流入（元）= 主动买入金额 - 主动卖出金额
+	const double netInflow = buyAmount - sellAmount;
+	const CString summaryLabel = L"净流入:";
+	CString summaryValue;
+	summaryValue.Format(L"%.1f万", std::round(netInflow / 1000.0) / 10.0);
+	const COLORREF summaryColor = (netInflow >= 0) ? COLOR_RED_UP : COLOR_GREEN_DOWN;
+
 	const int textX = left + g_data.RDPI(5) + 3;
-	const int rowH = max(1, height / rowCount);
+	const int rowH = max(1, height / totalRows);
 	const int availableW = right - textX - g_data.RDPI(2);
+	const int colGap = g_data.RDPI(8);
 	CFont* oldFont = memDC.GetCurrentFont();
-	int fontH = max(6, static_cast<int>(rowH * 0.65));
+	// 与最高/最低行同一字号（Draw按盘口行高缓存，避免下方区域行高整除偏小导致字号差1px）
+	int fontH = (m_detailFontH > 0) ? m_detailFontH : CalcDetailFontHeight(rowH);
 	CFont rowFont;
 
-	// 以实际内容最宽的一行为准自动缩小，保证所有字段均能在同一行显示
+	// 以三列内容的最大宽度为准自动缩小字号，保证时间/价格/金额及汇总行均能完整显示
+	int timeColW = 0;
+	int priceColW = 0;
+	int amountColW = 0;
 	while (true)
 	{
 		rowFont.CreateFont(-fontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
 			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-			DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
+			CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
 		memDC.SelectObject(&rowFont);
-		bool fits = true;
+		timeColW = memDC.GetTextExtent(L"00:00").cx;
+		priceColW = 0;
+		amountColW = 0;
 		for (const auto& line : displayLines)
 		{
-			const int requiredW = memDC.GetTextExtent(line.leftText).cx + g_data.RDPI(8)
-				+ memDC.GetTextExtent(line.valueText).cx;
-			if (requiredW > availableW)
-			{
-				fits = false;
-				break;
-			}
+			priceColW = max(priceColW, memDC.GetTextExtent(line.priceText).cx);
+			amountColW = max(amountColW, memDC.GetTextExtent(line.amountText).cx);
 		}
-		if (fits || fontH <= 6)
+		const int requiredW = max(timeColW + colGap + priceColW + colGap + amountColW,
+			memDC.GetTextExtent(summaryLabel).cx + colGap + memDC.GetTextExtent(summaryValue).cx);
+		if (requiredW <= availableW || fontH <= 6)
 			break;
 		memDC.SelectObject(oldFont);
 		rowFont.DeleteObject();
 		--fontH;
 	}
 
+	const int priceX = textX + timeColW + colGap;
+	const int amountRight = right - g_data.RDPI(2);
+
 	CPen* oldPen = memDC.GetCurrentPen();
+	// 汇总行上方与买五之间的分隔线
+	{
+		CPen sepPen(PS_SOLID, 1, RGB(200, 200, 200));
+		memDC.SelectObject(&sepPen);
+		memDC.MoveTo(left, top);
+		memDC.LineTo(right, top);
+		memDC.SelectObject(oldPen);
+	}
+	// 汇总行：位于买五与第一行成交明细之间，标签左对齐、数值右对齐，正红负绿
+	{
+		const int y = top;
+		const int h = top + height / totalRows - y;
+		const int textY = y + max(0, (h - memDC.GetTextExtent(L"00").cy) / 2);
+		memDC.SetTextColor(summaryColor);
+		memDC.TextOut(textX, textY, summaryLabel);
+		memDC.TextOut(amountRight - memDC.GetTextExtent(summaryValue).cx, textY, summaryValue);
+	}
+	// 汇总行与成交明细之间的分隔线
+	{
+		CPen sepPen(PS_SOLID, 1, RGB(200, 200, 200));
+		memDC.SelectObject(&sepPen);
+		const int sepY = top + height / totalRows;
+		memDC.MoveTo(left, sepY);
+		memDC.LineTo(right, sepY);
+		memDC.SelectObject(oldPen);
+	}
+
 	for (int row = 0; row < showCount; ++row)
 	{
 		const auto& line = displayLines[row];
-		const int y = top + row * height / rowCount;
-		const int h = top + (row + 1) * height / rowCount - y;
+		const int y = top + (row + 1) * height / totalRows;
+		const int h = top + (row + 2) * height / totalRows - y;
 		if (h <= 0)
 			continue;
 
@@ -480,13 +512,13 @@ void COrderBookPanel::DrawLatestTransactions(CDC& memDC, int left, int right, in
 
 		const int textY = y + max(0, (h - memDC.GetTextExtent(L"00").cy) / 2);
 		memDC.SetTextColor(line.color);
-		memDC.TextOut(textX, textY, line.leftText);
-
-		const int dirX = right - g_data.RDPI(2);
-		const int valueW = memDC.GetTextExtent(line.valueText).cx;
-		int valueX = dirX - valueW - g_data.RDPI(12);
-		valueX = max(valueX, textX + memDC.GetTextExtent(line.leftText).cx + g_data.RDPI(8));
-		memDC.TextOut(valueX, textY, line.valueText);
+		// 第一列：时间（HH:MM，同一分钟仅首行显示）
+		if (!line.timeText.IsEmpty())
+			memDC.TextOut(textX, textY, line.timeText);
+		// 第二列：价格（左对齐于固定列起点）
+		memDC.TextOut(priceX, textY, line.priceText);
+		// 第三列：金额（数字+万整体右对齐到面板右缘）
+		memDC.TextOut(amountRight - memDC.GetTextExtent(line.amountText).cx, textY, line.amountText);
 	}
 
 	memDC.SelectObject(oldPen);
@@ -524,7 +556,7 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 	int nPriceWidth = memDC.GetTextExtent(row.strPrice).cx;
 	if (row.fillBackground)
 	{
-		memDC.FillSolidRect(x, y, nPriceWidth, rowHeight, row.backgroundColor);
+		memDC.FillSolidRect(x, y + 4, nPriceWidth, rowHeight - 4, row.backgroundColor);
 	}
 	// 基金净值横线：当该行价格与净值（保留3位小数）位于同一行时，绘制一条2像素的紫色净值横线
 	if (row.IOPV > 0.1)
@@ -626,14 +658,6 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 		int raSuffixW = memDC.GetTextExtent(row.diffVol).cx;
 		memDC.TextOut(rightEdge - raSuffixW, y + g_data.RDPI(1), row.diffVol);
 	}
-}
-
-int COrderBookPanel::GetNetRatioColorIndex(double ratio)
-{
-	double absRatioValue = std::abs(ratio);
-	if (absRatioValue <= 30) return 0;
-	if (absRatioValue <= 60) return 1;
-	return 2;
 }
 
 // 从模型行数据构建渲染行（价格/量/后缀格式化为文本），不做数据查询  卖盘
@@ -789,8 +813,8 @@ void COrderBookPanel::DrawPriceRows(CDC& memDC, const LayoutContext& lc, const s
 	}
 }
 
-// 双击命中测试：复用最近一次 Draw 缓存的布局，检测最高/最低行(0)与买卖十档(1~10)
-// 行号语义与绘制完全一致：0=最高/最低行, 1~5=卖五~卖一, 6~10=买一~买五
+// 双击命中测试：复用最近一次 Draw 缓存的布局，检测最高行(0)与买卖十档(1~10)
+// 行号语义与绘制完全一致：0=最高行, 1~5=卖五~卖一, 6~10=买一~买五, 11=最低行（不参与命中）
 bool COrderBookPanel::HitTestOrderBook(const CPoint& clientPos, int& rowIdx) const
 {
 	rowIdx = -1;
@@ -798,7 +822,7 @@ bool COrderBookPanel::HitTestOrderBook(const CPoint& clientPos, int& rowIdx) con
 		return false;
 
 	const LayoutContext& lc = m_layout;
-	// 仅限首行+十档区域：最高/最低行到买五行底
+	// 仅限首行+十档区域：最高行到买五行底
 	if (clientPos.x < lc.left || clientPos.x >= lc.right)
 		return false;
 

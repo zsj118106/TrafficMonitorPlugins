@@ -6,7 +6,7 @@
 class TechnicalIndicatorModel;
 
 // 图表绘制共享上下文结构
-// 从 CFloatingWnd 中提取，供各图表模块（CCallAuctionChart/CChartPrice/...）共享
+// 从 CFloatingWnd 中提取，供各图表模块（CChartPrice/CIndicatorChart/...）共享
 
 // 分屏各列价格走势图标题显示模式
 enum class PriceTitleMode {
@@ -60,3 +60,16 @@ struct TimelineDrawContext {
 	// X轴时间标签个数（分屏窄列时减少，避免标签挤在一起）
 	int xAxisLabelCount{ 7 };
 };
+
+// 取指标序列在可视区间内最后一个有效值（标题栏显示最新轨道值的统一口径）
+inline double GetLatestVisibleIndicatorValue(const std::vector<double>& seq, int startIndex, int visibleCount)
+{
+	if (seq.empty()) return 0.0;
+	int lastIdx = startIndex + visibleCount - 1;
+	if (lastIdx >= static_cast<int>(seq.size())) lastIdx = static_cast<int>(seq.size()) - 1;
+	for (int i = lastIdx; i >= 0; --i)
+	{
+		if (seq[i] > 0) return seq[i];
+	}
+	return 0.0;
+}

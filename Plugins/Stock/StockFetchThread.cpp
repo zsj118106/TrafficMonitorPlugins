@@ -48,7 +48,7 @@ void CStockFetchThread::Start()
 
 	m_stopping = false;
 
-	// 启动图表线程（即时任务/集合竞价/后台任务/图表定时获取）
+	// 启动图表线程（即时任务/后台任务/图表定时获取）
 	CWinThread* pThread = AfxBeginThread(ThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
 	if (pThread == nullptr)
 	{
@@ -85,8 +85,6 @@ void CStockFetchThread::Stop()
 		std::lock_guard<std::mutex> lock(m_mutex);
 		m_has_task = false;
 		m_task = nullptr;
-		m_has_callAuction_task = false;
-		m_callAuction_task = nullptr;
 		m_background_tasks.clear();
 	}
 	m_cv.notify_all();
@@ -106,7 +104,6 @@ void CStockFetchThread::Stop()
 	delete m_pThread;
 	m_pThread = nullptr;
 	m_busy = false;
-	m_callAuction_busy = false;
 
 	// 等待实时行情线程退出（最多2秒，超时则强制终止）
 	if (m_realtime_thread_handle != nullptr)
@@ -137,23 +134,6 @@ void CStockFetchThread::PostTask(Task task)
 			return;
 		m_task = std::move(task);
 		m_has_task = true;
-	}
-	m_cv.notify_one();
-}
-
-void CStockFetchThread::PostCallAuctionTask(Task task)
-{
-	if (!m_started.load() || m_stopping.load())
-		return;
-	if (m_callAuction_busy.load())
-		return;
-
-	{
-		std::lock_guard<std::mutex> lock(m_mutex);
-		if (m_callAuction_busy.load() || m_has_callAuction_task || m_stopping.load())
-			return;
-		m_callAuction_task = std::move(task);
-		m_has_callAuction_task = true;
 	}
 	m_cv.notify_one();
 }
@@ -228,28 +208,19 @@ void CStockFetchThread::Run()
 
 	while (true)
 	{
-		// 1. 先检查是否有投递的即时任务（日K线/集合竞价/后台任务）
+		// 1. 先检查是否有投递的即时任务（日K线/后台任务）
 		Task task;
-		bool isCallAuctionTask = false;
 		bool isBackgroundTask = false;
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
 
-			// 优先级：常规任务 > 集合竞价 > 后台任务 > 图表定时任务（实时行情在独立线程）
+			// 优先级：常规任务 > 后台任务 > 图表定时任务（实时行情在独立线程）
 			if (m_has_task)
 			{
 				task = std::move(m_task);
 				m_task = nullptr;
 				m_has_task = false;
 				m_busy = true;
-			}
-			else if (m_has_callAuction_task)
-			{
-				task = std::move(m_callAuction_task);
-				m_callAuction_task = nullptr;
-				m_has_callAuction_task = false;
-				m_callAuction_busy = true;
-				isCallAuctionTask = true;
 			}
 			else if (!m_background_tasks.empty())
 			{
@@ -275,9 +246,7 @@ void CStockFetchThread::Run()
 			catch (...)
 			{
 			}
-			if (isCallAuctionTask)
-				m_callAuction_busy = false;
-			else if (!isBackgroundTask)
+			if (!isBackgroundTask)
 				m_busy = false;
 			// UI刷新由1秒定时器检查dirty标识驱动，此处仅更新数据
 			continue;
@@ -536,11 +505,6 @@ void CStockFetchThread::FetchRealtimeByHttp()
 	if (g_http_fetcher.FetchRealtimeHtml(codes, outCodes, resp))
 		g_data.ApplyRealtimeData(outCodes, resp);
 
-	// 内外盘（腾讯）
-	std::string ioResp;
-	if (g_http_fetcher.FetchInnerOuterHtml(codes, ioResp))
-		g_data.ApplyInnerOuterData(ioResp);
-
 	// 通知浮动窗口盘口数据更新
 	Stock::Instance().NotifyFloatingWndOrderBookUpdate();
 }
@@ -609,14 +573,6 @@ void CStockFetchThread::FetchTransactions()
 	newState.hasLast = true;
 }
 
-void CStockFetchThread::FetchCallAuction()
-{
-	std::vector<std::wstring> outCodes;
-	std::string resp;
-	if (g_http_fetcher.FetchCallAuctionHtml(g_data.m_setting_data.m_stock_codes, outCodes, resp))
-		g_data.ApplyCallAuctionData(resp);
-}
-
 void CStockFetchThread::FetchTimeline(const std::wstring& code)
 {
 	std::string resp;
@@ -647,6 +603,10 @@ void CStockFetchThread::FetchMin30KLine(const std::wstring& code, int datalen)
 
 void CStockFetchThread::FetchFundIOPV(const std::wstring& code)
 {
+	// 仅上交所ETF支持IOPV获取（深交所基金原天天基金接口已移除），避免无效请求与失败日志
+	if (code.rfind(L"sh", 0) != 0)
+		return;
+
 	std::string resp;
 	bool ok = g_http_fetcher.FetchFundIOPV(code, resp);
 	g_data.ApplyFundIOPV(code, resp, ok);
@@ -654,14 +614,14 @@ void CStockFetchThread::FetchFundIOPV(const std::wstring& code)
 
 void CStockFetchThread::FetchAllFundsIOPV()
 {
-	// 收集所有基金代码，排除关注基金（关注基金由 CHART_IOPV 高频获取，这里只负责其余基金）
+	// 收集上交所基金代码，排除关注基金（关注基金由 CHART_IOPV 高频获取，这里只负责其余基金）
 	const auto& codes = g_data.m_setting_data.m_stock_codes;
 	std::wstring focusId = GetFocusStockId();
 	std::vector<std::wstring> fundCodes;
 	fundCodes.reserve(codes.size());
 	for (const auto& code : codes)
 	{
-		if (CCommon::IsFundCode(code) && code != focusId)
+		if (code.rfind(L"sh", 0) == 0 && CCommon::IsFundCode(code) && code != focusId)
 			fundCodes.push_back(code);
 	}
 	if (fundCodes.empty())
@@ -680,26 +640,14 @@ void CStockFetchThread::FetchAllFundsIOPV()
 	FetchFundIOPV(fundCode);
 }
 
-void CStockFetchThread::FetchStockBasic(const std::wstring& code)
-{
-	STOCK::Volume shares = 0;
-	bool ok = g_http_fetcher.FetchStockBasicCirculating(code, shares);
-	g_data.ApplyStockBasic(code, shares, ok);
-}
-
 void CStockFetchThread::FetchChipDistribution(const std::wstring& code)
 {
 	// 1. 检查数据库是否有当日缓存
 	if (g_data.TryApplyCachedChipDistribution(code))
 		return;
 
-	// 2. 获取流通股本（筹码计算需要）
+	// 2. 从缓存获取流通股本（筹码计算需要）
 	STOCK::Volume circulatingAShares = g_data.GetCirculatingAShares(code);
-	if (circulatingAShares <= 0)
-	{
-		FetchStockBasic(code);
-		circulatingAShares = g_data.GetCirculatingAShares(code);
-	}
 
 	// 3. 获取筹码K线并计算
 	std::vector<STOCK::ChipKLinePoint> klines;
@@ -709,9 +657,8 @@ void CStockFetchThread::FetchChipDistribution(const std::wstring& code)
 
 void CStockFetchThread::FetchAllData()
 {
-	// 初始化时获取一次实时行情和集合竞价数据
+	// 初始化时获取一次实时行情
 	FetchRealtimeByHttp();
-	FetchCallAuction();
 
 	// 预加载所有股票的日K线、基础数据和筹码分布
 	for (const auto& code : g_data.m_setting_data.m_stock_codes)
@@ -726,7 +673,6 @@ void CStockFetchThread::FetchAllData()
 			FetchMin30KLine(code, 250);
 		if (CCommon::IsFundCode(code))
 			FetchFundIOPV(code);
-		FetchStockBasic(code);
 		FetchChipDistribution(code);
 	}
 

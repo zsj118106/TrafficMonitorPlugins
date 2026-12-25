@@ -1695,14 +1695,6 @@ bool CSignalAnalyzer::Calc5MinDown(const std::vector<STOCK::Bar>& bars5)
 	return score >= 2;
 }
 
-// 内外盘净比计算
-double CSignalAnalyzer::CalcOuterInnerRatio(STOCK::Volume outerVol, STOCK::Volume innerVol)
-{
-	STOCK::Volume total = outerVol + innerVol;
-	if (total <= 0) return 0.0;
-	return static_cast<double>(outerVol - innerVol) / total;
-}
-
 // ========== 跨周期时间对齐 ==========
 std::vector<size_t> CSignalAnalyzer::Align5mTo30m(const std::vector<STOCK::Bar>& bars5, const std::vector<STOCK::Bar>& bars30)
 {
@@ -1717,9 +1709,7 @@ std::vector<size_t> CSignalAnalyzer::Align5mTo30m(const std::vector<STOCK::Bar>&
 // 完整趋势判定主函数：5分钟+30分钟双周期共振
 STOCK::TrendResult CSignalAnalyzer::CalcTrend(
 	const std::vector<STOCK::Bar>& bars5,
-	const std::vector<STOCK::Bar>& bars30,
-	STOCK::Volume outerVol,
-	STOCK::Volume innerVol)
+	const std::vector<STOCK::Bar>& bars30)
 {
 	STOCK::TrendResult result;
 
@@ -1767,9 +1757,6 @@ STOCK::TrendResult CSignalAnalyzer::CalcTrend(
 		else
 			result.SideTagValue = STOCK::SideTag::SIDE_MID;          // 震荡中间，观望
 	}
-
-	// ===== 步骤5：内外盘净比辅助校验 =====
-	result.OuterInnerRatio = CalcOuterInnerRatio(outerVol, innerVol);
 
 	return result;
 }

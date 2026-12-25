@@ -124,20 +124,7 @@ const wchar_t* Stock::GetTooltipInfo()
 void Stock::DataRequired()
 {
 	time_t cur_time = time(nullptr);
-	bool bTradingSession = CCommon::IsMarketSession();
-	bool bCallAuction = CCommon::IsCallAuctionSession();
 	// 实时行情数据由 StockFetchThread 工作线程自主定时获取（盘中2秒，午休60秒），无需外部驱动
-	// 集合竞价时段（9:15-9:30）：每3秒获取一次竞价数据
-	if (bCallAuction)
-	{
-		if (cur_time - m_instance.m_last_call_auction_time >= 3)
-		{
-			m_instance.m_last_call_auction_time = cur_time;
-			CStockFetchThread::Instance().PostCallAuctionTask([]() {
-				CStockFetchThread::Instance().FetchCallAuction();
-				});
-		}
-	}
 	// 图表数据由 StockFetchThread 工作线程自主定时获取，无需外部驱动
 	// UI 刷新由1秒定时器检查dirty标识驱动，无需此处重复刷新
 
@@ -211,12 +198,6 @@ void Stock::OnExtenedInfo(ExtendedInfoIndex index, const wchar_t* data)
 		// 程序启动后异步预加载所有股票的日K数据、筹码峰数据和基础行情数据
 		m_instance.PreloadAllKLineData();
 		m_instance.PreloadAllChipDistributionData();
-		m_instance.PreloadAllStockBasicData();
-		// 启动时获取一次集合竞价数据（非竞价时段也获取，用于展示最新竞价结果）
-		m_instance.m_last_call_auction_time = 0;
-		CStockFetchThread::Instance().PostCallAuctionTask([]() {
-			CStockFetchThread::Instance().FetchCallAuction();
-			});
 		break;
 	case ITMPlugin::EI_TASKBAR_WND_VALUE_RIGHT_ALIGN:
 		// 获取TrafficMonitor任务栏窗口中“数值右对齐”设置
@@ -423,20 +404,6 @@ void Stock::PreloadAllChipDistributionData()
 		for (const auto& code : codes)
 		{
 			CStockFetchThread::Instance().FetchChipDistribution(code);
-		}
-		});
-}
-
-void Stock::PreloadAllStockBasicData()
-{
-	std::vector<std::wstring> codes = g_data.m_setting_data.m_stock_codes;
-	if (codes.empty())
-		return;
-
-	CStockFetchThread::Instance().PostBackgroundTask([codes]() {
-		for (const auto& code : codes)
-		{
-			CStockFetchThread::Instance().FetchStockBasic(code);
 		}
 		});
 }

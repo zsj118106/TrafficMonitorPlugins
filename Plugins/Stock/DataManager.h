@@ -23,8 +23,6 @@ struct SettingData
 	bool m_color_with_price{};          // 涨跌颜色标识
 	unsigned m_kline_width;             // 走势图宽度
 	unsigned m_kline_height;            // 走势图高度
-	bool m_use_socks5_proxy{};          // 是否启用 SOCKS5 代理
-	std::wstring m_socks5_proxy;        // SOCKS5 代理地址，如 127.0.0.1:1080
 };
 
 // Stock显示数据
@@ -77,12 +75,8 @@ public:
 	// 由 CStockFetchThread 获取到数据后调用，DataManager 仅负责解析/存储，不发起任何网络请求
 	// 实时行情（新浪，含五档）：解析响应并写入
 	void ApplyRealtimeData(const std::vector<std::wstring>& codes, const std::string& resp);
-	// 内外盘（腾讯）
-	void ApplyInnerOuterData(const std::string& resp);
 	// 逐笔成交明细：replaceAll=true 时按(code, 今日)覆盖写入，否则仅追加（调用方保证不重复）
 	void ApplyTransactions(const std::wstring& code, const std::vector<STOCK::Transaction>& ticks, bool replaceAll);
-	// 集合竞价（腾讯）
-	void ApplyCallAuctionData(const std::string& resp);
 	// 分时图：ok=true 解析并缓存，ok=false 清空旧数据（请求失败时）
 	void ApplyTimeline(const std::wstring& code, const std::string& resp, bool ok);
 	// 日K线
@@ -137,12 +131,10 @@ public:
 
 	// 交易记录数据库操作
 	bool SaveTradeRecord(const std::wstring& stockCode, const std::wstring& stockName, int tradeType, const std::wstring& time, double price, double amount, double totalAmount, double fee, double total);
-	bool SaveInnerOuterSnapshot(const std::wstring& stockCode, time_t timestamp, STOCK::Volume innerVolume, STOCK::Volume outerVolume);
 	bool SaveOrderBookSnapshot(const std::wstring& stockCode, const STOCK::OrderBookSnapshotRecord& record);
 	bool LoadLatestChipDistribution(const std::wstring& stockCode, STOCK::ChipDistribution& chipData);
 	bool SaveChipDistribution(const std::wstring& stockCode, const STOCK::ChipDistribution& chipData);
 	bool SaveStockBasicData(const std::wstring& stockCode, STOCK::Volume circulatingAShares);
-	void LoadTodayInnerOuterSnapshots();
 	void LoadChipDistributions();
 	void LoadEstimateRules();   // 启动加载当天预估成交量规则到 StockData::estimateRuleMap
 	void LoadStockBasicData();

@@ -81,9 +81,6 @@ public:
 	double GetCumNetInflow() const { return m_cumNetInflow; }
 	// 区间净流入（近10分钟，股）
 	double GetIntervalNetInflow() const { return m_intervalNetInflow; }
-	// 净比（1分钟加权平均，Update时从StockData::secVolumePool读取并缓存）
-	double GetNetRatio() const { return m_netRatio; }
-	bool HasNetRatio() const { return m_hasNetRatio; }
 
 	// 各价格档位累计主动成交量（渲染层查表用）
 	// 返回该价格的主动买,主动卖累计量；price<=0或无记录返回{0,0}
@@ -150,8 +147,6 @@ private:
 	CString m_lowText;       // "L:xx +yy" 预格式化
 	double m_cumNetInflow{ 0 };      // 整日累计净流入（元）
 	double m_intervalNetInflow{ 0 }; // 区间净流入（元）
-	double m_netRatio{ 0 };          // 1分钟加权净比缓存
-	bool m_hasNetRatio{ false };
 
 	// 各价格档位累计成交量（当前采样 + 上次采样，用于瞬时变化量）
 	std::map<long long, PriceCumVol> m_priceCumVolMap;

@@ -12,8 +12,8 @@
 // 股票数据获取专用工作线程
 // 将所有网络数据获取与 UI 交互彻底分离：
 //  - 持有两个长期运行的后台线程，避免每次请求都创建/销毁线程
-//  - 实时行情线程：自主定时获取所有股票价格+五档+内外盘（盘中2秒，午休60秒），并定时抓取关注股票的逐笔成交
-//  - 图表线程：处理即时任务/集合竞价/后台任务/图表定时获取（分时/K线/IOPV）
+//  - 实时行情线程：自主定时获取所有股票价格+五档（盘中2秒，午休60秒），并定时抓取关注股票的逐笔成交
+//  - 图表线程：处理即时任务/后台任务/图表定时获取（分时/K线/IOPV）
 //  - 两个线程独立运行，互不阻塞
 //  - 切换股票时调用 SetFocusStockId，图表线程自动重置计时器并立即获取新股数据
 class CStockFetchThread
@@ -31,16 +31,12 @@ public:
 	// 投递一个常规任务到工作线程（用于日K线等一次性请求）
 	// 线程未启动、正在退出或当前正忙于执行同类任务时，忽略本次请求
 	void PostTask(Task task);
-	// 投递一个集合竞价数据获取任务到工作线程
-	void PostCallAuctionTask(Task task);
 	// 投递一个后台任务到工作线程（排队执行，不丢弃）
 	// 用于预加载、筹码峰等不可丢弃的任务
 	void PostBackgroundTask(Task task);
 
 	// 工作线程是否正忙于执行常规任务
 	bool IsBusy() const { return m_busy.load(); }
-	// 工作线程是否正忙于执行集合竞价任务
-	bool IsCallAuctionBusy() const { return m_callAuction_busy.load(); }
 
 	// 设置当前关注股票ID（图表数据将针对此股票定时获取）
 	// 切换股票时自动重置图表计时器，使线程立即获取新股数据
@@ -52,12 +48,10 @@ public:
 	// 由调用方（Run/RunRealtime/外部PostTask lambda）在工作线程中调用
 	// 每个方法完成"获取→解析→存储"的完整流程
 
-	// 实时行情（新浪，含五档）+ 内外盘（腾讯）
+	// 实时行情（新浪，含五档）
 	void FetchRealtimeByHttp();
-	// 逐笔成交明细（东方财富）：抓取关注股票并写入数据库，供净流入图/盘口/明细使用
+	// 逐笔成交明细（新浪）：抓取关注股票并写入数据库，供净流入图/盘口/明细使用
 	void FetchTransactions();
-	// 集合竞价（腾讯，仅A股）
-	void FetchCallAuction();
 	// 分时图（新浪）
 	void FetchTimeline(const std::wstring& code);
 	// 日K线（新浪）
@@ -66,10 +60,8 @@ public:
 	void FetchMin5KLine(const std::wstring& code, int datalen = 250);
 	// 30分钟K线（新浪）
 	void FetchMin30KLine(const std::wstring& code, int datalen = 250);
-	// ETF基金IOPV
+	// ETF基金IOPV（上交所）
 	void FetchFundIOPV(const std::wstring& code);
-	// 流通股本（东方财富 f85）
-	void FetchStockBasic(const std::wstring& code);
 	// 筹码分布（含DB缓存检查+K线获取+计算入库）
 	void FetchChipDistribution(const std::wstring& code);
 	// 初始化全量数据获取（线程启动时调用一次）
@@ -129,11 +121,6 @@ private:
 	std::atomic<bool> m_busy{ false };
 	Task m_task;
 	bool m_has_task{ false };
-
-	// 集合竞价任务
-	std::atomic<bool> m_callAuction_busy{ false };
-	Task m_callAuction_task;
-	bool m_has_callAuction_task{ false };
 
 	// 后台任务队列（预加载、筹码峰等，排队执行不丢弃）
 	std::deque<Task> m_background_tasks;

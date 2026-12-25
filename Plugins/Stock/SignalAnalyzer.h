@@ -145,8 +145,6 @@ public:
 	// 5分钟短线多空判定
 	static bool Calc5MinUp(const std::vector<STOCK::Bar>& bars5);
 	static bool Calc5MinDown(const std::vector<STOCK::Bar>& bars5);
-	// 内外盘净比计算
-	static double CalcOuterInnerRatio(STOCK::Volume outerVol, STOCK::Volume innerVol);
 
 	// ========== 盘口趋势行分段文本 ==========
 	// 分段文本：一段文字 + 一个颜色，由计算方赋值，绘制方仅逐段渲染
@@ -162,8 +160,7 @@ public:
 	static std::vector<TextSeg> CalcTrendSegments(const STOCK::StockInfo& stockInfo);
 
 	// 完整趋势判定主函数
-	static STOCK::TrendResult CalcTrend(const std::vector<STOCK::Bar>& bars5, const std::vector<STOCK::Bar>& bars30,
-		STOCK::Volume outerVol = 0, STOCK::Volume innerVol = 0);
+	static STOCK::TrendResult CalcTrend(const std::vector<STOCK::Bar>& bars5, const std::vector<STOCK::Bar>& bars30);
 
 	// ========== 跨周期时间对齐工具 ==========
 	// 每根5min Bar匹配对应时间区间的30min Bar索引

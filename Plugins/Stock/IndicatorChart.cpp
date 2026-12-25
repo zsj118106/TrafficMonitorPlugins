@@ -914,6 +914,33 @@ void CIndicatorChart::DrawNetInflowChartArea(CDC& memDC, const TimelineDrawConte
 	}
 }
 
+// 标题栏右下角布林下轨：与走势图标题栏的上/中轨保持同一取值口径（可视区间最后一个有效值）
+static CString GetBollLowerTitleText(const TimelineDrawContext& ctx, bool threeDecimals)
+{
+	if (!ctx.indicatorModel) return CString();
+	double bollDn = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollLower(), ctx.startIndex, ctx.visibleCount);
+	if (bollDn <= 0) return CString();
+	return threeDecimals ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn);
+}
+
+// 在标题栏靠右绘制布林下轨（黑标签 + 绿色数值）
+static void DrawBollLowerTitleItem(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH, const CString& lowerVal)
+{
+	if (lowerVal.IsEmpty()) return;
+	int centerY = areaTop + titleH / 2;
+	CString label = _T("下:");
+	CSize ls = memDC.GetTextExtent(label);
+	CSize vs = memDC.GetTextExtent(lowerVal);
+	const int gap = g_data.RDPI(4);
+	const int itemWidth = static_cast<int>(ls.cx + vs.cx);
+	int x = (std::max)(gap, ctx.chartWidth - gap - itemWidth);
+	memDC.SetTextColor(COLOR_BLACK);
+	memDC.TextOut(x, centerY - ls.cy / 2, label);
+	x += ls.cx;
+	memDC.SetTextColor(COLOR_GREEN_DOWN);
+	memDC.TextOut(x, centerY - vs.cy / 2, lowerVal);
+}
+
 void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH,
 	const HoverState& hover, const std::vector<long long>& netVols)
 {
@@ -945,6 +972,8 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 
 	CString label = _T("净流入:");
 	CString valText = FormatNetVolumeText(net);
+	// 布林下轨由走势图标题栏移至此处靠右显示，字体自适应需同时兼顾左侧净流入与右侧下轨
+	CString bollDnText = GetBollLowerTitleText(ctx, ctx.realtimeData.IsETF());
 
 	// 与成交量标题栏一致：按可用宽高自动缩小标题字体，并裁剪到标题栏内，避免文字溢出
 	// 基准缩放 80：净流入标题文字较短，若传 100 则宽列不溢出、会保留 DC 默认大字体，
@@ -953,7 +982,10 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	CFont titleFont;
 	CFont* pOldTitleFont = nullptr;
-	if (CreateFittedTitleFont(memDC, label + valText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont, 11, 118))
+	CString sampleText = label + valText;
+	if (!bollDnText.IsEmpty())
+		sampleText += CString(_T(" 下:")) + bollDnText;
+	if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont, 11, 118))
 		pOldTitleFont = memDC.SelectObject(&titleFont);
 
 	memDC.SetTextColor(COLOR_GRAY_TEXT);
@@ -964,6 +996,8 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 	memDC.SetTextColor(net >= 0 ? COLOR_RED_UP : COLOR_GREEN_DOWN);
 	CSize valSize = memDC.GetTextExtent(valText);
 	memDC.TextOut(xPos, centerY - valSize.cy / 2, valText);
+
+	DrawBollLowerTitleItem(memDC, ctx, areaTop, titleH, bollDnText);
 
 	if (pOldTitleFont)
 		memDC.SelectObject(pOldTitleFont);
@@ -1140,10 +1174,14 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	CFont titleFont;
 	CFont* pOldTitleFont = nullptr;
+	// 布林下轨由走势图标题栏移至此处靠右显示，字体自适应需兼顾全部文字
+	CString bollDnText = GetBollLowerTitleText(ctx, hover.viewMode == UI_VIEW_DAY_KLINE);
 	{
 		CString sampleText = _T("分量:") + perVolStr + _T("分额:") + perAmtStr;
 		if (hover.viewMode == UI_VIEW_MIN5_KLINE)
 			sampleText += _T("MA5:") + formatVolumeMA(volMa5) + _T("MA10:") + formatVolumeMA(volMa10);
+		if (!bollDnText.IsEmpty())
+			sampleText += CString(_T(" 下:")) + bollDnText;
 		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont,
 			8, 100))
 			pOldTitleFont = memDC.SelectObject(&titleFont);
@@ -1195,6 +1233,9 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 		drawVolumeMA(_T("MA5:"), volMa5, prevVolMa5, RGB(0, 0, 230));
 		drawVolumeMA(_T("MA10:"), volMa10, prevVolMa10, RGB(0, 166, 235));
 	}
+
+	// 布林下轨靠右显示（与走势图标题栏上/中轨取值一致）
+	DrawBollLowerTitleItem(memDC, ctx, areaTop, titleH, bollDnText);
 
 	// 恢复字体与裁剪区域
 	if (pOldTitleFont != nullptr)

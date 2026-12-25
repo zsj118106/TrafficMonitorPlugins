@@ -1780,15 +1780,15 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		if (!hover.timelinePriceTitleTip.IsEmpty())
 			sampleText = hover.timelinePriceTitleTip;
 		else if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
-			sampleText = _T("上:9999.99中:9999.99下:9999.99");
+			sampleText = _T("上:9999.99中:9999.99");
 		else if (ctx.priceTitleMode == PriceTitleMode::IopvPremium && ctx.realtimeData.IsETF())
-			sampleText = _T("上:9999.99下:9999.99          溢:+99.99%净:9.9999");
+			sampleText = _T("上:9999.99中:9999.99          溢:+99.99%净:9.9999");
 		else if (ctx.priceTitleMode != PriceTitleMode::Default)
-			sampleText = _T("上:9999.99中:9999.99下:9999.99 均:9999.99");
+			sampleText = _T("上:9999.99中:9999.99 均:9999.99");
 		else if (hover.viewMode == UI_VIEW_DAY_KLINE)
-			sampleText = _T("开:9999.99收:9999.99上:9999.99中:9999.99下:9999.99");
+			sampleText = _T("开:9999.99收:9999.99上:9999.99中:9999.99");
 		else if (hover.viewMode == UI_VIEW_MIN5_KLINE || hover.viewMode == UI_VIEW_MIN30_KLINE)
-			sampleText = _T("现:9999.99上:9999.99中:9999.99下:9999.99 净:9.9999 溢:+99.99%");
+			sampleText = _T("现:9999.99上:9999.99中:9999.99 净:9.9999 溢:+99.99%");
 		else
 			sampleText = _T("现:9999.99 净:9.9999 溢:+99.99%");
 		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont, 11, 128))
@@ -1820,18 +1820,6 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			return COLOR_BLACK;
 			};
 
-		// 取对应图最新（可视区间最后一个有效）布林轨数值
-		auto latestBollVal = [&](const std::vector<double>& seq) -> double {
-			if (!ctx.indicatorModel || seq.empty()) return 0.0;
-			int lastIdx = ctx.startIndex + ctx.visibleCount - 1;
-			if (lastIdx >= static_cast<int>(seq.size())) lastIdx = static_cast<int>(seq.size()) - 1;
-			for (int i = lastIdx; i >= 0; --i)
-			{
-				if (seq[i] > 0) return seq[i];
-			}
-			return 0.0;
-			};
-
 		// 30分钟/5分钟列：无布林数据回退时，在价格后附加相对开盘价的涨跌幅（+/-xx%）
 		STOCK::Price openPrice = ctx.realtimeData.openPrice;
 		if (openPrice <= 0 && !timelinePoint.empty())
@@ -1851,19 +1839,18 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 
 		if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
 		{
-			// 30分钟/5分钟列：展示对应图最新布林上轨、下轨值
+			// 30分钟/5分钟列：走势图标题栏展示最新布林上轨、中轨（下轨移至下方净流入图标题栏）
 			bool hasBoll = false;
 			if (ctx.indicatorModel)
 			{
-				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
-				double bollMid = latestBollVal(ctx.indicatorModel->GetBollMid());
-				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
+				double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
+				double bollDn = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollLower(), ctx.startIndex, ctx.visibleCount);
 				if (bollUp > 0 && bollDn > 0)
 				{
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 					if (bollMid > 0)
 						items.push_back({ _T(" 中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
-					items.push_back({ _T("下:"), isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 					hasBoll = true;
 				}
 			}
@@ -1890,17 +1877,16 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		}
 		else
 		{
-			// 分时右列：上:xx 下:xx 均:xx 溢:xx 净:xx（ETF）；非ETF显示上/下/均
+			// 分时右列：右侧展示最新布林上轨、中轨（下轨移至下方净流入图标题栏）
 			if (ctx.indicatorModel)
 			{
-				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
-
-				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
+				double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
 				if (bollUp > 0)
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 
-				if (bollDn > 0)
-					items.push_back({ _T(" 下:"),isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+				if (bollMid > 0)
+					items.push_back({ _T(" 中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
 			}
 
 			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
@@ -1991,26 +1977,16 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			drawKLineLabel(_T("开:"), kp.open, COLOR_BLACK, (kp.open >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
 			drawKLineLabel(_T("收:"), kp.close, COLOR_BLACK, (kp.close >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
 
-			// 右侧：布林带实时上/中/下轨（红/蓝/绿）
+			// 右侧：布林带实时上/中轨（红/蓝），下轨移至下方成交量图标题栏
 			if (ctx.indicatorModel)
 			{
-				auto latestBollVal = [&](const std::vector<double>& seq) -> double {
-					if (seq.empty()) return 0.0;
-					int lastIdx = ctx.startIndex + ctx.visibleCount - 1;
-					if (lastIdx >= static_cast<int>(seq.size())) lastIdx = static_cast<int>(seq.size()) - 1;
-					for (int i = lastIdx; i >= 0; --i)
-						if (seq[i] > 0) return seq[i];
-					return 0.0;
-					};
-				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
-				double bollMid = latestBollVal(ctx.indicatorModel->GetBollMid());
-				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
+				double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
 
 				struct BollTitleItem { CString label; CString value; COLORREF color; };
 				std::vector<BollTitleItem> bollItems;
 				if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatETFPrice(bollUp), COLOR_RED_UP });
-				if (bollMid > 0) bollItems.push_back({ _T("   中:"), CCommon::FormatETFPrice(bollMid), RGB(0, 0, 230) });
-				if (bollDn > 0)  bollItems.push_back({ _T("   下:"), CCommon::FormatETFPrice(bollDn), COLOR_GREEN_DOWN });
+				if (bollMid > 0) bollItems.push_back({ _T(" 中:"), CCommon::FormatETFPrice(bollMid), RGB(0, 0, 230) });
 
 				const int gap = g_data.RDPI(4);
 				int totalWidth = 0;
@@ -2069,25 +2045,15 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		// 左侧：现价
 		drawLabelValue(_T("现:"), ctx.realtimeData.currentPrice, COLOR_BLACK, cmpPrevClose(ctx.realtimeData.currentPrice));
 
-		// 布林带实时上/中/下轨（红/蓝/绿），置于右侧 溢/净（或均）数值的左侧
+		// 布林带实时上/中轨（红/蓝），置于右侧 溢/净（或均）数值的左侧；下轨移至下方成交量图标题栏
 		struct BollTitleItem { CString label; CString value; COLORREF color; };
 		std::vector<BollTitleItem> bollItems;
 		if (ctx.indicatorModel)
 		{
-			auto latestBollVal = [&](const std::vector<double>& seq) -> double {
-				if (seq.empty()) return 0.0;
-				int lastIdx = ctx.startIndex + ctx.visibleCount - 1;
-				if (lastIdx >= static_cast<int>(seq.size())) lastIdx = static_cast<int>(seq.size()) - 1;
-				for (int i = lastIdx; i >= 0; --i)
-					if (seq[i] > 0) return seq[i];
-				return 0.0;
-				};
-			double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
-			double bollMid = latestBollVal(ctx.indicatorModel->GetBollMid());
-			double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+			double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
+			double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
 			if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
-			if (bollMid > 0) bollItems.push_back({ _T("中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
-			if (bollDn > 0)  bollItems.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+			if (bollMid > 0) bollItems.push_back({ _T(" 中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
 		}
 		const int titleGap = g_data.RDPI(4);
 		int bollWidth = 0;

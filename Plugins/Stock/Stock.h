@@ -60,7 +60,6 @@ public:
 	void UpdateKLine();
 	void PreloadAllKLineData();
 	void PreloadAllChipDistributionData();
-	void PreloadAllStockBasicData();
 
 	bool IsPriceInSafeZone(double current_price, double bid1_price, double ask1_price, double low, double high);
 	void CheckPriceAlertForStock(const std::wstring& code);
@@ -82,7 +81,6 @@ private:
 
 	CManagerDialog* m_option_dlg{};         // 保存选项设置对话框的句柄
 	unsigned __int64 m_last_request_time{}; // 上次请求的时间
-	unsigned __int64 m_last_call_auction_time{}; // 上次集合竞价请求的时间
 	CMenu m_menu;
 	std::mutex m_wndMutex;
 	CFloatingWnd* m_pFloatingWnd;

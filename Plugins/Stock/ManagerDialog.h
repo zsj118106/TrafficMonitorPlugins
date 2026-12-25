@@ -45,5 +45,4 @@ public:
 	afx_msg void OnBnClickedShowStockNameCheck();
 	afx_msg void OnBnClickedColorWithPriceCheck();
 	afx_msg void OnBnClickedShowFluctuationCheck();
-	afx_msg void OnBnClickedUseSocks5ProxyCheck();
 };

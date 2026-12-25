@@ -313,11 +313,10 @@ namespace STOCK
 		bool IsShortPullback;     // 上涨趋势中短线回调
 		bool IsShortRebound;      // 下跌趋势中短线反弹
 		SideTag SideTagValue;     // 震荡区间位置标记
-		double OuterInnerRatio;   // 内外盘净比 (外盘-内盘)/(外盘+内盘)
 
 		TrendResult() : FinalTrend(TrendDir::DIR_SIDE), BaseDir(TrendDir::DIR_SIDE),
 			Is5Up(false), Is5Down(false), IsShortPullback(false), IsShortRebound(false),
-			SideTagValue(SideTag::SIDE_MID), OuterInnerRatio(0.0) {
+			SideTagValue(SideTag::SIDE_MID) {
 		}
 	};
 
@@ -397,9 +396,6 @@ namespace STOCK
 		Volume volume;        // 成交量(股)
 		Amount turnover;      // 成交额(元)
 
-		Volume innerVolume;   // 内盘(股) - 主动卖出
-		Volume outerVolume;   // 外盘(股) - 主动买入
-		Amount turnoverRate;  // 换手率(%)
 		Volume circulatingAShares; // 无限售流通A股(股)
 
 		std::wstring displayPrice = L" --";
@@ -427,9 +423,6 @@ namespace STOCK
 			lowPrice(0.0),
 			volume(0),
 			turnover(0.0),
-			innerVolume(0),
-			outerVolume(0),
-			turnoverRate(0.0),
 			circulatingAShares(0),
 			priceLimit(0.0),
 			iopv(0.0),
@@ -500,72 +493,6 @@ namespace STOCK
 		double LowPriceChange() const { return prevClosePrice > 0 ? (lowPrice - prevClosePrice) / prevClosePrice * 100 : 0; }
 	};
 
-	// 集合竞价快照数据点
-	struct CallAuctionSnapshot
-	{
-		time_t timestamp{ 0 };       // 快照时间
-		Price matchPrice{ 0.0 };     // 虚拟撮合价
-		Volume matchVolume{ 0 };     // 虚拟撮合量（股）
-		Volume addVol{ 0 };          // 本次新增撮合量（当前matchVolume - 上一次matchVolume）
-		Volume totalAskVolume{ 0 };  // 委卖总量
-		Volume totalBidVolume{ 0 };  // 委买总量
-		Volume unmatchAskVol{ 0 };   // 未匹配委卖量
-		Volume unmatchBidVol{ 0 };   // 未匹配委买量
-		Price askLevels[5];          // 卖一到卖五价格
-		Volume askVolumes[5];        // 卖一到卖五量
-		Price bidLevels[5];          // 买一到买五价格
-		Volume bidVolumes[5];        // 买一到买五量
-
-		CallAuctionSnapshot()
-		{
-			memset(askLevels, 0, sizeof(askLevels));
-			memset(askVolumes, 0, sizeof(askVolumes));
-			memset(bidLevels, 0, sizeof(bidLevels));
-			memset(bidVolumes, 0, sizeof(bidVolumes));
-		}
-	};
-
-	// 集合竞价数据（9:15-9:30 期间持续更新）
-	struct CallAuctionData
-	{
-		bool isValid{ false };           // 数据是否有效
-		time_t lastUpdateTime{ 0 };      // 最后更新时间
-		Price prevClosePrice{ 0.0 };     // 昨收价
-		Price matchPrice{ 0.0 };         // 当前虚拟撮合价
-		Volume matchVolume{ 0 };         // 当前虚拟撮合量
-		Volume totalAskVolume{ 0 };      // 委卖总量
-		Volume totalBidVolume{ 0 };      // 委买总量
-		Price limitUpPrice{ 0.0 };       // 涨停价
-		Price limitDownPrice{ 0.0 };     // 跌停价
-		Price openPrice{ 0.0 };          // 开盘价（9:25后确定）
-		OrderLevel askLevels[5];         // 卖一到卖五
-		OrderLevel bidLevels[5];         // 买一到买五
-		std::vector<CallAuctionSnapshot> snapshots; // 竞价期间快照序列
-
-		void Clear()
-		{
-			isValid = false;
-			lastUpdateTime = 0;
-			prevClosePrice = 0.0;
-			matchPrice = 0.0;
-			matchVolume = 0;
-			totalAskVolume = 0;
-			totalBidVolume = 0;
-			limitUpPrice = 0.0;
-			limitDownPrice = 0.0;
-			openPrice = 0.0;
-			snapshots.clear();
-		}
-
-		// 添加快照（最多保留300条，覆盖9:15-9:30共15分钟每3秒一条）
-		void AddSnapshot(const CallAuctionSnapshot& snapshot)
-		{
-			snapshots.push_back(snapshot);
-			if (snapshots.size() > 300)
-				snapshots.erase(snapshots.begin());
-		}
-	};
-
 	// 盘口价格累计数据
 	struct OrderPriceAccum
 	{
@@ -603,89 +530,12 @@ namespace STOCK
 		long long snapshotMinOrder{ -1 }; // 入库至今的最低挂单量（手）；内存实时维护，每10秒入库一次，启动自DB恢复
 	};
 
-	// 内外盘2秒采样数据（增量净比+增量成交量）
-	struct VolumeSample {
-		double netRatio;      // 增量净比 (Δ外-Δ内)/(Δ外+Δ内)*100
-		Volume deltaVol;      // 增量成交量 (Δ外+Δ内)
-		VolumeSample() : netRatio(0), deltaVol(0) {}
-		VolumeSample(double r, Volume v) : netRatio(r), deltaVol(v) {}
-	};
-
-	struct VolumePool {
-		std::map<time_t, VolumeSample> samples;  // 按时间戳索引的采样数据
-		int capacity{ 0 };   // 最大保留条数
-		void Init(int cap)
-		{
-			capacity = cap;
-			samples.clear();
-		}
-		void Clear()
-		{
-			samples.clear();
-		}
-		// 添加采样数据（时间戳去重）
-		void Push(time_t t, const VolumeSample& sample)
-		{
-			samples[t] = sample;
-			// 超出容量时删除最旧的
-			while (static_cast<int>(samples.size()) > capacity)
-				samples.erase(samples.begin());
-		}
-		// 获取最新样本
-		bool Newest(VolumeSample& out) const
-		{
-			if (samples.empty()) return false;
-			auto it = samples.rbegin();
-			out = it->second;
-			return true;
-		}
-		// 获取倒数第N个样本（0=最新，1=次新，...）
-		bool FromEnd(int n, VolumeSample& out) const
-		{
-			if (n < 0 || n >= static_cast<int>(samples.size())) return false;
-			auto it = samples.rbegin();
-			std::advance(it, n);
-			out = it->second;
-			return true;
-		}
-		// 获取倒数第N个的时间戳
-		bool FromEndTime(int n, time_t& out) const
-		{
-			if (n < 0 || n >= static_cast<int>(samples.size())) return false;
-			auto it = samples.rbegin();
-			std::advance(it, n);
-			out = it->first;
-			return true;
-		}
-		// 获取指定时间范围内的加权平均净比和总增量成交量
-		bool GetRangeAvg(time_t fromTime, double& avgRatio, Volume& totalDeltaVol) const
-		{
-			avgRatio = 0;
-			totalDeltaVol = 0;
-			auto it = samples.lower_bound(fromTime);
-			Volume weightedSum = 0;
-			for (; it != samples.end(); ++it)
-			{
-				Volume dv = it->second.deltaVol;
-				if (dv > 0)
-				{
-					weightedSum += static_cast<Volume>(it->second.netRatio * dv);
-					totalDeltaVol += dv;
-				}
-			}
-			if (totalDeltaVol <= 0) return false;
-			avgRatio = static_cast<double>(weightedSum) / totalDeltaVol;
-			return true;
-		}
-	};
-
 	// 股票数据结构
 	class StockData
 	{
 	public:
 		StockInfo info;
 		ChipDistribution chipDistribution;
-		CallAuctionData callAuctionData;  // 集合竞价数据
 
 		// 盘口数据模型（数据与视图分离：行情推送时Update，渲染层只读）
 		MarketOrderBook orderBook;
@@ -834,205 +684,13 @@ namespace STOCK
 		Price lastBid1Price{ 0 };    // 上次买一价格（变化时清零）
 		DWORD lastTickTime{ 0 };     // 上次计时的时间戳
 
-		VolumePool secVolumePool;  // 秒级缓存池（30条=1分钟2秒采样）
-		VolumePool minVolumePool;  // 分钟缓存池（30条=30分钟1分采样）
-		time_t lastSampleTime{ 0 }; // 上次采样时间（2秒间隔去重）
-		time_t lastSaveTime{ 0 };   // 上次持久化时间（5秒间隔）
-		time_t lastMinSampleTime{ 0 }; // 上次分钟级采样时间（1分钟间隔）
 		time_t lastOrderBookSaveTime{ 0 };      // 上次盘口全量快照持久化时间（1分钟间隔）
 		time_t lastFastOrderBookSaveTime{ 0 };  // 上次盘口高频(规则档位)快照持久化时间（5秒间隔）
-		Volume lastInnerVolume{ 0 };  // 上次采样的内盘累计值（用于算增量）
-		Volume lastOuterVolume{ 0 };  // 上次采样的外盘累计值（用于算增量）
-
-		void InitVolumePools()
-		{
-			secVolumePool.Init(30);
-			minVolumePool.Init(30);
-			lastSampleTime = 0;
-			lastSaveTime = 0;
-			lastMinSampleTime = 0;
-			lastInnerVolume = 0;
-			lastOuterVolume = 0;
-		}
-		void ClearVolumePools()
-		{
-			secVolumePool.Clear();
-			minVolumePool.Clear();
-			lastSampleTime = 0;
-			lastSaveTime = 0;
-			lastMinSampleTime = 0;
-			lastInnerVolume = 0;
-			lastOuterVolume = 0;
-		}
-		// 添加2秒采样数据，返回是否入池
-		bool AddVolumeSample(time_t t, Volume inner, Volume outer)
-		{
-			// 2秒间隔去重
-			time_t sampleTime = t - t % 2;
-			if (sampleTime <= 0 || sampleTime == lastSampleTime)
-				return false;
-
-			// 计算增量
-			Volume deltaInner = inner - lastInnerVolume;
-			Volume deltaOuter = outer - lastOuterVolume;
-			Volume deltaTotal = deltaInner + deltaOuter;
-
-			double netRatio = 0;
-			if (deltaTotal > 0)
-				netRatio = static_cast<double>(deltaOuter - deltaInner) / deltaTotal * 100;
-
-			// 首次采样不存数据（没有增量基准），只记录基准值
-			if (lastSampleTime == 0)
-			{
-				lastSampleTime = sampleTime;
-				lastInnerVolume = inner;
-				lastOuterVolume = outer;
-				return false;
-			}
-
-			lastSampleTime = sampleTime;
-			lastInnerVolume = inner;
-			lastOuterVolume = outer;
-
-			secVolumePool.Push(sampleTime, VolumeSample(netRatio, deltaTotal));
-
-			// 分钟级聚合：每1分钟将secVolumePool中该分钟的数据聚合后入minVolumePool
-			time_t minTime = sampleTime - sampleTime % 60;  // 对齐到分钟
-			if (minTime > 0 && minTime != lastMinSampleTime)
-			{
-				lastMinSampleTime = minTime;
-				// 聚合上一分钟的数据（minTime-60 ~ minTime）
-				time_t prevMinStart = minTime - 60;
-				double avgRatio = 0;
-				Volume totalDeltaVol = 0;
-				if (secVolumePool.GetRangeAvg(prevMinStart, avgRatio, totalDeltaVol))
-				{
-					minVolumePool.Push(minTime, VolumeSample(avgRatio, totalDeltaVol));
-				}
-			}
-
-			return true;
-		}
-		// 判断是否需要持久化（10秒间隔）
-		bool ShouldSaveSnapshot(time_t t)
-		{
-			time_t saveTime = t - t % 10;
-			if (saveTime <= 0 || saveTime == lastSaveTime)
-				return false;
-			lastSaveTime = saveTime;
-			return true;
-		}
-
-		// 更新内外盘采样并持久化（与数据来源解耦，任何数据源更新后都应调用）
-		void UpdateVolumeSample();
 		void UpdateOrderPriceAccum();  // 更新五档挂单变化量（+N/-N），并维护排队规则的内存最低挂单量
 		// 盘口排队监视数据入库：只有规则档位每10秒一次（秒级时间戳），无全量盘口入库
 		void SaveOrderBookSnapshot();
 		void SaveOrderBookSnapshotWatched(
 			const std::shared_ptr<STOCK::StockData>& stockData, time_t now);
-
-		// 从secVolumePool获取加权平均净比和净差（minutes: 1/5/10/20）
-		// 不足目标条数时有多少根就计算多少根
-		bool GetSecNetDiff(int minutes, Volume& diff, double& ratio) const
-		{
-			if (secVolumePool.samples.empty())
-				return false;
-
-			time_t newestTime;
-			if (!secVolumePool.FromEndTime(0, newestTime))
-				return false;
-			time_t fromTime = newestTime - minutes * 60;
-
-			double avgRatio = 0;
-			Volume totalDeltaVol = 0;
-			if (!secVolumePool.GetRangeAvg(fromTime, avgRatio, totalDeltaVol))
-				return false;
-
-			ratio = avgRatio;
-			diff = static_cast<Volume>(totalDeltaVol * avgRatio / 100);
-			return true;
-		}
-
-		// 从minVolumePool获取加权平均净比和净差（minutes: 5/30）
-		// 不足目标条数时有多少根就计算多少根
-		bool GetInnerOuterNetDiff(int minutes, Volume& diff, double& ratio) const
-		{
-			if (minVolumePool.samples.empty())
-				return false;
-
-			// 获取最新时间戳，往前推 minutes*60 秒
-			time_t newestTime;
-			if (!minVolumePool.FromEndTime(0, newestTime))
-				return false;
-			time_t fromTime = newestTime - minutes * 60;
-
-			double avgRatio = 0;
-			Volume totalDeltaVol = 0;
-			if (!minVolumePool.GetRangeAvg(fromTime, avgRatio, totalDeltaVol))
-				return false;
-
-			ratio = avgRatio;
-			// 净差 = 总增量成交量 * 加权平均净比 / 100
-			diff = static_cast<Volume>(totalDeltaVol * avgRatio / 100);
-			return true;
-		}
-
-		// 获取前一次加权平均净比（去掉最新一条采样）
-		bool GetPreviousInnerOuterNetDiff(int minutes, Volume& diff, double& ratio) const
-		{
-			if (minVolumePool.samples.size() < 2)
-				return false;
-
-			// 获取倒数第2条的时间戳，往前推 minutes*60 秒
-			time_t prevTime;
-			if (!minVolumePool.FromEndTime(1, prevTime))
-				return false;
-			time_t fromTime = prevTime - minutes * 60;
-
-			double avgRatio = 0;
-			Volume totalDeltaVol = 0;
-			// 取 fromTime ~ prevTime 范围（不含最新一条）
-			auto itEnd = minVolumePool.samples.upper_bound(prevTime);
-			auto itStart = minVolumePool.samples.lower_bound(fromTime);
-			Volume weightedSum = 0;
-			for (auto it = itStart; it != itEnd; ++it)
-			{
-				Volume dv = it->second.deltaVol;
-				if (dv > 0)
-				{
-					weightedSum += static_cast<Volume>(it->second.netRatio * dv);
-					totalDeltaVol += dv;
-				}
-			}
-			if (totalDeltaVol <= 0) return false;
-			ratio = static_cast<double>(weightedSum) / totalDeltaVol;
-			diff = static_cast<Volume>(totalDeltaVol * ratio / 100);
-			return true;
-		}
-
-		bool GetPreviousInnerOuterTotalRatio(double& ratio) const
-		{
-			VolumeSample prev;
-			if (!secVolumePool.FromEnd(1, prev))
-				return false;
-			ratio = prev.netRatio;
-			return prev.deltaVol > 0;
-		}
-
-		// 获取最近N条增量净比（从新到旧排列，index 0=最新, N-1=最旧）
-		bool GetRecentNetRatios(int count, std::vector<double>& ratios) const
-		{
-			ratios.clear();
-			if (static_cast<int>(secVolumePool.samples.size()) < count)
-				return false;
-			ratios.resize(count);
-			auto it = secVolumePool.samples.rbegin();
-			for (int i = 0; i < count; i++, ++it)
-			{
-				ratios[i] = it->second.netRatio;
-			}
-			return true;
-		}
 
 		// 持仓盈亏计算（需要外部传入成本价和持股数）
 		struct PositionInfo {
@@ -1106,9 +764,7 @@ namespace STOCK
 		void LoadKLineDataByJson(std::wstring stock_id, CString* data);
 		void LoadMin5KLineDataByJson(std::wstring stock_id, CString* data);
 		void LoadMin30KLineDataByJson(std::wstring stock_id, CString* data);
-		void LoadInnerOuterData(std::string data);
 		void LoadFundIOPVData(const std::wstring& key, const CString& data);
-		void LoadCallAuctionData(std::string data);
 
 		void ClearRealtimeData(const std::vector<std::wstring>& onlyCodes = {})
 		{
@@ -1130,9 +786,6 @@ namespace STOCK
 				}
 
 				StockInfo data;
-				data.innerVolume = it.second->info.innerVolume;
-				data.outerVolume = it.second->info.outerVolume;
-				data.turnoverRate = it.second->info.turnoverRate;
 				data.iopv = it.second->info.iopv;
 				data.iopvPrevClose = it.second->info.iopvPrevClose;
 				data.iopvPremiumRate = it.second->info.iopvPremiumRate;
@@ -1145,7 +798,6 @@ namespace STOCK
 		{
 			StockData stock;
 			stock.info.code = code;
-			stock.InitVolumePools();
 			stocks[code] = std::make_shared<StockData>(stock);
 			return stocks[code];
 		}

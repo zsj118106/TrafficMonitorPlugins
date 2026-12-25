@@ -9,7 +9,6 @@
 #include "StockIndicator.h"
 #include "ChartContext.h"
 #include "StockListPanel.h"
-#include "CallAuctionChart.h"
 #include "ChipPeakPanel.h"
 #include "OrderBookPanel.h"
 #include "OverviewPanel.h"
@@ -61,7 +60,6 @@ struct PaintGeom {
 struct PaintData {
 	STOCK::StockInfo realtimeData;
 	STOCK::ChipDistribution chipData;
-	STOCK::CallAuctionData callAuctionData;
 	std::vector<STOCK::TimelinePoint> timelinePoint;
 	std::vector<STOCK::KLinePoint> klineData;
 };
@@ -117,7 +115,6 @@ private:
 	PaintGeom CalcPaintGeom(int w, int h);
 	PaintData LoadPaintData();
 	void PositionUIButtons(const PaintGeom& g);
-	void DrawAuctionView(CDC& memDC, const PaintGeom& g, const PaintData& d);
 	void DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const PaintData& d);
 	void DrawSingleColumnChart(CDC& memDC, const PaintGeom& g, const PaintData& d);
 	void DrawStatusBars(CDC& memDC, const PaintGeom& g);
@@ -166,7 +163,6 @@ private:
 
 	CTransparentWnd m_CTransparentWnd;
 	CStockListPanel m_stockListPanel;
-	CCallAuctionChart m_callAuctionChart;
 	CChipPeakPanel m_chipPeakPanel;
 	COrderBookPanel m_orderBookPanel;
 	MarketOrderBook m_orderBook;   // 盘口数据模型（数据与视图分离，渲染层只读）
@@ -272,7 +268,7 @@ private:
 	bool m_showMA{ false };
 	bool m_showBollBands{ true };
 	volatile bool m_chartDirty{ false };      // 图表数据更新标识（走势图/K线/MACD等），由PostMessage设置
-	volatile bool m_orderBookDirty{ false };  // 盘口数据更新标识（五档/成交/净比等），由行情更新回调设置
+	volatile bool m_orderBookDirty{ false };  // 盘口数据更新标识（五档/成交等），由行情更新回调设置
 
 	// 总览表行信息（用于双击处理）
 	std::vector<OverviewRowInfo> m_overviewRows;

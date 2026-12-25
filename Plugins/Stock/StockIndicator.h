@@ -70,7 +70,7 @@ public:
 	// 计算Y轴整齐刻度步长（1-2-3-4-5-10序列）
 	static double CalcNiceStep(double range, double divCount, double minStep = 0.001);
 
-	// 根据数据范围计算Y轴整齐边界（分时/竞价模式：带边距约束和负数保护）
+	// 根据数据范围计算Y轴整齐边界（分时模式：带边距约束和负数保护）
 	static void CalcNiceAxisRange(double visMin, double visMax, double divCount, double minStep,
 		double& outAxisMin, double& outAxisMax, double& outNiceStep);
 

@@ -26,14 +26,14 @@ public:
 	// left,right: 面板左右边界；height: 面板总高度（含盘口标题栏）
 	void DrawTickDetail(CDC& memDC, int left, int right, int height, const MarketOrderBook& book);
 
-	// 无关联股票时，在盘口下方显示最近10条逐笔成交（最新在最下方）
+	// 无关联股票时，在盘口下方显示净流入汇总行 + 最近10条逐笔成交（最新在最下方）
 	void DrawLatestTransactions(CDC& memDC, int left, int right, int top, int height, const MarketOrderBook& book);
 
 	// 最近一次绘制的价格列宽度（买卖十档价格文本的预留宽度），供右侧关联面板左名称列对齐；
 	// 盘口未绘制时返回 0
 	int GetPriceColumnWidth() const { return m_layoutValid ? m_layout.priceColW : 0; }
 
-	// 双击命中测试：检测点是否在右侧盘口的最高/最低行(0)或买卖十档(1~5=卖五~卖一, 6~10=买一~买五)上
+	// 双击命中测试：检测点是否在右侧盘口的最高行(0)或买卖十档(1~5=卖五~卖一, 6~10=买一~买五)上
 	// 命中时返回true并输出rowIdx；仅盘口(Draw)最近一次绘制时生效，
 	// 明细(MX)模式/筹码峰模式因盘口未绘制而返回false。clientPos为FloatingWnd客户区坐标
 	bool HitTestOrderBook(const CPoint& clientPos, int& rowIdx) const;
@@ -96,8 +96,6 @@ private:
 	// ===== 精简版盘口（新版Draw）用到的子项 =====
 	// 绘制最高/最低行（直接使用模型预格式化文本）
 	void DrawHighLow(CDC& memDC, const LayoutContext& lc, const MarketOrderBook& book);
-	// 绘制选线分割（净比00柱状图，barY为绘制行的Y坐标）—— 从模型读缓存净比
-	void DrawNetRatio00Ex(CDC& memDC, const LayoutContext& lc, const MarketOrderBook& book, int barY);
 
 	// 辅助：绘制单行盘口文本（含小号后缀、右对齐后缀）
 	// x, y: 文本绘制坐标；rowWidth: 文本区宽度
@@ -109,19 +107,18 @@ private:
 	// 辅助：绘制一组盘口行
 	void DrawPriceRows(CDC& memDC, const LayoutContext& lc, const std::vector<OrderBookRow>& rows, int startRow, STOCK::Volume maxVol);
 
-	// 辅助：获取净比颜色索引（0=0~30, 1=30~60, 2=60+）
-	static int GetNetRatioColorIndex(double ratio);
-
 	// 辅助：从模型行数据构建渲染行（价格/量/后缀格式化为文本），不做数据查询
 	OrderBookRow BuildAskRow(const MarketOrderBook& book, int idx, long long delta) const;
 	OrderBookRow BuildBidRow(const MarketOrderBook& book, int idx, long long delta) const;
 
 private:
-	static const COLORREF NET_RATIO_RED_COLORS[3];
-	static const COLORREF NET_RATIO_GREEN_COLORS[3];
-
 	// 最近一次Draw缓存的盘口布局（供双击命中测试复用，与绘制共用同一套RowY/RowH公式）
 	// m_showTickDetail/筹码峰模式下盘口未绘制，置为无效
 	LayoutContext m_layout;
 	bool m_layoutValid{ false };
+
+	// Draw时按盘口统一行高算好的字号：最高/最低/净流入/成交明细共用，保证字号一致。
+	// 不能由下方区域用自身行高计算——rightPanelHeight整除11的结果可能比盘口行高小1px，
+	// 导致下方字号比最高/最低行小一号
+	int m_detailFontH{ 0 };
 };

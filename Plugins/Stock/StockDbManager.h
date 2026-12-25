@@ -71,13 +71,6 @@ public:
 	std::vector<STOCK::Transaction> LoadTicksInRange(const std::wstring& stockCode, const std::string& tradeDate,
 		const std::string& startKey, const std::string& endKey);
 
-	// 内外盘快照
-	bool SaveInnerOuterSnapshot(const std::wstring& stockCode, time_t timestamp,
-		STOCK::Volume innerVolume, STOCK::Volume outerVolume);
-	// 加载指定股票从 startTime 之后的全部快照（按时间升序）
-	std::vector<std::tuple<time_t, STOCK::Volume, STOCK::Volume>> LoadInnerOuterSnapshots(
-		const std::wstring& stockCode, time_t startTime);
-
 	// 盘口分钟级快照（每分钟保存五档买卖盘价格/挂单量 + 累计主动买卖量）
 	bool SaveOrderBookSnapshot(const std::wstring& stockCode, const STOCK::OrderBookSnapshotRecord& record);
 	// 加载指定股票从 startTime 之后的全部盘口快照（按时间升序）

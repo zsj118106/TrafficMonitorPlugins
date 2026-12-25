@@ -61,7 +61,7 @@ bool CCommon::GetURL(const std::wstring& url, std::string& result, bool utf8, LP
 {
 	(void)utf8;
 	(void)dwHeadersLength;
-	// 网络抓取逻辑统一封装在 CNetFetch 中（自动选择直连 / SOCKS5 代理）
+	// 网络抓取逻辑统一封装在 CNetFetch 中（直连）
 	return CNetFetch::GetURL(url, result, user_agent, headers);
 }
 

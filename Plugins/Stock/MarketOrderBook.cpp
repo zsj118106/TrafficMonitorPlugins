@@ -58,29 +58,16 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 			m_maxOrderVol = info.bidLevels[i].volume;
 	}
 
-	// 预格式化最高/最低行文本（含与现价的差值，符号在更新时确定）
+	// 预格式化最高/最低行文本："最高:价格 与现价差值"、"最低:价格 与现价差值"
 	double highDiff = info.highPrice - info.currentPrice;
 	double lowDiff = info.lowPrice - info.currentPrice;
 	CString highSign = highDiff >= 0 ? _T("+") : _T("");
 	CString lowSign = lowDiff >= 0 ? _T("+") : _T("");
 
-	double midPrice = (info.highPrice + info.lowPrice) / 2.0;
-
-	m_highText.Format(_T("H:%s  M:%.3f"), CCommon::FormatETFPrice(info.highPrice), midPrice);
-	//highSign.GetString(), CCommon::FormatFloat(highDiff));
-	m_lowText.Format(_T("L:%s"), CCommon::FormatETFPrice(info.lowPrice));
-	//lowSign.GetString(), CCommon::FormatFloat(lowDiff));
-
-// 1分钟加权平均净比（来自StockData::secVolumePool），在Update时一次性读取缓存
-	m_hasNetRatio = false;
-	m_netRatio = 0;
-	auto stockData = g_data.GetStockData(info.code);
-	if (stockData)
-	{
-		STOCK::Volume diff = 0;
-		if (stockData->GetSecNetDiff(1, diff, m_netRatio))
-			m_hasNetRatio = true;
-	}
+	m_highText.Format(_T("最高:%s   %s%s"), CCommon::FormatETFPrice(info.highPrice),
+		highSign.GetString(), CCommon::FormatETFPrice(highDiff));
+	m_lowText.Format(_T("最低:%s   %s%s"), CCommon::FormatETFPrice(info.lowPrice),
+		lowSign.GetString(), CCommon::FormatETFPrice(lowDiff));
 }
 
 // 从数据库刷新成交相关缓存（渲染层不再查库，由本函数内部节流）：

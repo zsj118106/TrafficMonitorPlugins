@@ -135,17 +135,6 @@ bool CStockDbManager::Init(const std::wstring& config_path)
 	rc = sqlite3_exec(m_db, sql, nullptr, nullptr, &errMsg);
 	if (rc != SQLITE_OK) sqlite3_free(errMsg);
 
-	const char* innerOuterSql = "CREATE TABLE IF NOT EXISTS inner_outer_snapshots ("
-		"stock_code TEXT NOT NULL,"
-		"snapshot_time INTEGER NOT NULL,"
-		"inner_volume INTEGER NOT NULL,"
-		"outer_volume INTEGER NOT NULL,"
-		"PRIMARY KEY(stock_code, snapshot_time)"
-		");";
-	errMsg = nullptr;
-	rc = sqlite3_exec(m_db, innerOuterSql, nullptr, nullptr, &errMsg);
-	if (rc != SQLITE_OK) sqlite3_free(errMsg);
-
 	// 盘口分钟级快照表：每分钟记录每档盘口（价格/挂单量）+ 该价格对应的累计主动成交量
 	// 10档列直存便于SQL统计：a=b_{1..5}/s_{1..5}；同一时刻每个档位一行，(code, time, is_ask, level_idx) 唯一
 	const char* orderBookSnapSql = "CREATE TABLE IF NOT EXISTS order_book_snapshots ("
@@ -332,17 +321,8 @@ void CStockDbManager::CleanExpiredData()
 	std::string cutoffDate3y = GetLocalDateString(GetLocalMidnightTime(-3 * 365));
 	std::string cutoffDate1m = GetLocalDateString(GetLocalMidnightTime(-30));
 
-	const char* cleanSql = "DELETE FROM inner_outer_snapshots WHERE snapshot_time < ?;";
-	sqlite3_stmt* stmt = nullptr;
-	if (sqlite3_prepare_v2(m_db, cleanSql, -1, &stmt, nullptr) == SQLITE_OK)
-	{
-		sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(cutoffTime7d));
-		sqlite3_step(stmt);
-		sqlite3_finalize(stmt);
-	}
-
 	const char* cleanChipSql = "DELETE FROM chip_distributions WHERE updated_at < ?;";
-	stmt = nullptr;
+	sqlite3_stmt* stmt = nullptr;
 	if (sqlite3_prepare_v2(m_db, cleanChipSql, -1, &stmt, nullptr) == SQLITE_OK)
 	{
 		sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(cutoffTime7d));
@@ -450,51 +430,6 @@ bool CStockDbManager::SaveTradeRecord(const std::wstring& stockCode, const std::
 	sqlite3_finalize(stmt);
 
 	return rc == SQLITE_DONE;
-}
-
-bool CStockDbManager::SaveInnerOuterSnapshot(const std::wstring& stockCode, time_t timestamp, STOCK::Volume innerVolume, STOCK::Volume outerVolume)
-{
-	if (m_db == nullptr) return false;
-
-	const char* sql = "INSERT OR REPLACE INTO inner_outer_snapshots(stock_code, snapshot_time, inner_volume, outer_volume) VALUES(?, ?, ?, ?);";
-	sqlite3_stmt* stmt = nullptr;
-	int rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr);
-	if (rc != SQLITE_OK) return false;
-
-	sqlite3_bind_text16(stmt, 1, stockCode.c_str(), -1, SQLITE_TRANSIENT);
-	sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(timestamp));
-	sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(innerVolume));
-	sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(outerVolume));
-
-	rc = sqlite3_step(stmt);
-	sqlite3_finalize(stmt);
-
-	return rc == SQLITE_DONE;
-}
-
-std::vector<std::tuple<time_t, STOCK::Volume, STOCK::Volume>> CStockDbManager::LoadInnerOuterSnapshots(const std::wstring& stockCode, time_t startTime)
-{
-	std::vector<std::tuple<time_t, STOCK::Volume, STOCK::Volume>> result;
-	if (m_db == nullptr) return result;
-
-	const char* sql = "SELECT snapshot_time, inner_volume, outer_volume FROM inner_outer_snapshots "
-		"WHERE stock_code = ? AND snapshot_time >= ? ORDER BY snapshot_time ASC;";
-	sqlite3_stmt* stmt = nullptr;
-	int rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr);
-	if (rc != SQLITE_OK) return result;
-
-	sqlite3_bind_text16(stmt, 1, stockCode.c_str(), -1, SQLITE_TRANSIENT);
-	sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(startTime));
-
-	while (sqlite3_step(stmt) == SQLITE_ROW)
-	{
-		time_t timestamp = static_cast<time_t>(sqlite3_column_int64(stmt, 0));
-		STOCK::Volume innerVolume = static_cast<STOCK::Volume>(sqlite3_column_int64(stmt, 1));
-		STOCK::Volume outerVolume = static_cast<STOCK::Volume>(sqlite3_column_int64(stmt, 2));
-		result.emplace_back(timestamp, innerVolume, outerVolume);
-	}
-	sqlite3_finalize(stmt);
-	return result;
 }
 
 bool CStockDbManager::SaveOrderBookSnapshot(const std::wstring& stockCode, const STOCK::OrderBookSnapshotRecord& record)

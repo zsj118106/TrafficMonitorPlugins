@@ -16,7 +16,6 @@
 #include "SmartSignalTestDlg.h"
 #include "ChartColors.h"
 #include "StockListPanel.h"
-#include "CallAuctionChart.h"
 
 // 大盘指数优先级列表与 GetStockPriority 已移至 Stock.h/Stock.cpp，供各模块共享
 
@@ -441,9 +440,7 @@ void CFloatingWnd::OnPaint()
 			m_stockListPanel.Draw(memDC, 0, g.headerHeight, g.stockListWidth,
 				g.h - g.headerHeight, m_stock_id);
 
-		if (m_viewMode == UI_VIEW_AUCTION)
-			DrawAuctionView(memDC, g, d);
-		else if (g.splitTimelineMode && (!d.timelinePoint.empty() || HasSplitKLineData()))
+		if (g.splitTimelineMode && (!d.timelinePoint.empty() || HasSplitKLineData()))
 			DrawSplitTimeline(memDC, g, d);
 		else if (!d.timelinePoint.empty())
 			DrawSingleColumnChart(memDC, g, d);
@@ -756,16 +753,16 @@ PaintGeom CFloatingWnd::CalcPaintGeom(int w, int h)
 	}
 	g.priceChartTop = g.headerHeight + g.relatedBarHeight;
 
-	// 右侧列：盘口11行 + 关联股票面板11行（平均涨跌幅1倍行高+10只股票）共用统一行高
+	// 右侧列：盘口12行（最高/卖五~卖一/买一~买五/最低）+ 右侧面板11行（净流入汇总+10条成交，或关联股票面板）共用统一行高
 	g.orderBookPanelHeight = 0;
 	g.rightPanelTop = 0;
 	g.rightPanelHeight = 0;
 	if (g.orderBookWidth > 0)
 	{
 		const int rightBottom = h - g.indexBarHeight;
-		const double rowUnit = max(1.0, (rightBottom - g.headerHeight - g.obTitleHeight) / 22.0);
+		const double rowUnit = max(1.0, (rightBottom - g.headerHeight - g.obTitleHeight) / 23.0);
 		const int rowH = max(1, static_cast<int>(rowUnit + 0.5));
-		g.orderBookPanelHeight = g.obTitleHeight + rowH * 11;
+		g.orderBookPanelHeight = g.obTitleHeight + rowH * 12;
 		g.rightPanelTop = g.headerHeight + g.orderBookPanelHeight;
 		g.rightPanelHeight = max(0, rightBottom - g.rightPanelTop);
 	}
@@ -837,7 +834,6 @@ PaintData CFloatingWnd::LoadPaintData()
 		auto klineObj = stockData->getKLineData();
 		if (klineObj) d.klineData = klineObj->data;
 	}
-	d.callAuctionData = stockData->callAuctionData;
 	return d;
 }
 
@@ -982,180 +978,6 @@ void CFloatingWnd::DrawOverviewView(CDC& memDC, int w, int h)
 	int tableTop = headerH + indexSectionHeight + 3;
 	int tableHeight = h - tableTop - statusBarHeight;
 	m_overviewPanel.DrawOverviewTable(memDC, 0, tableTop, w, tableHeight, m_vScrollOffset, h, m_overviewRows);
-}
-
-void CFloatingWnd::DrawAuctionView(CDC& memDC, const PaintGeom& g, const PaintData& d)
-{
-	// 局部别名，直接搬原始 OnPaint 代码
-	int w = g.w, h = g.h;
-	int priceChartTop = g.priceChartTop;
-	int priceChartHeight = g.priceChartHeight;
-	int macdChartHeight = g.macdChartHeight;
-	int kdjChartHeight = g.kdjChartHeight;
-	int volumeChartHeight = g.volumeChartHeight;
-	int headerHeight = g.headerHeight;
-	int relatedBarHeight = g.relatedBarHeight;
-	int indexBarHeight = g.indexBarHeight;
-	int yAxisWidth = g.yAxisWidth;
-	int stockListWidth = g.stockListWidth;
-	int chartWidth = g.chartWidth;
-	bool isIndexKLine = g.isIndexKLine;
-	const auto& realtimeData = d.realtimeData;
-	const auto& klineData = d.klineData;
-	const auto& timelinePoint = d.timelinePoint;
-	const auto& callAuctionData = d.callAuctionData;
-	const auto& chipData = d.chipData;
-
-	// 竞价模式：主图价格和副图成交量各占一半
-	int totalChartHeight = priceChartHeight + macdChartHeight + kdjChartHeight + volumeChartHeight;
-	int halfChartHeight = totalChartHeight / 2;
-	const int titleH = g_data.RDPI(16);
-	int origPriceTop = priceChartTop;
-	int origVolTop = priceChartTop + halfChartHeight;
-
-	TimelineDrawContext ctx;
-	ctx.chartLeft = stockListWidth + yAxisWidth;
-	ctx.chartWidth = chartWidth - stockListWidth - yAxisWidth;
-	ctx.windowWidth = w;
-	ctx.chartHeight = h;
-	ctx.priceChartTop = origPriceTop + titleH;
-	ctx.priceChartHeight = halfChartHeight - titleH;
-	ctx.volumeChartTop = origVolTop + titleH;
-	ctx.volumeChartHeight = halfChartHeight - titleH;
-	ctx.macdChartTop = origVolTop + titleH;
-	ctx.macdChartHeight = halfChartHeight - titleH;
-	ctx.positionY = origVolTop + halfChartHeight + g_data.RDPI(2);
-	ctx.realtimeData = realtimeData;
-	ctx.startIndex = 0;
-	ctx.visibleCount = 0;
-	ctx.klineData = &klineData;
-
-	// Y轴范围基于集合竞价数据
-	STOCK::Price visMax = callAuctionData.matchPrice;
-	STOCK::Price visMin = callAuctionData.matchPrice;
-	for (const auto& snap : callAuctionData.snapshots)
-	{
-		if (snap.matchPrice > 0)
-		{
-			visMax = (std::max)(visMax, snap.matchPrice);
-			visMin = (std::min)(visMin, snap.matchPrice);
-		}
-	}
-	STOCK::Price refPrice = callAuctionData.prevClosePrice > 0 ? callAuctionData.prevClosePrice : realtimeData.prevClosePrice;
-	if (refPrice > 0)
-	{
-		if (visMax <= 0) visMax = refPrice;
-		if (visMin <= 0 || visMin == visMax) visMin = refPrice;
-	}
-	if (visMax <= visMin)
-	{
-		if (refPrice > 0)
-		{
-			visMax = refPrice * 1.02;
-			visMin = refPrice * 0.98;
-		}
-		else
-		{
-			visMax = 10.0;
-			visMin = 9.8;
-		}
-	}
-
-	const double DIV_COUNT = 6.0;
-	const double MIN_STEP = 0.001;
-	double axisMin, axisMax, niceStep;
-	CStockIndicator::CalcNiceAxisRange(visMin, visMax, DIV_COUNT, MIN_STEP, axisMin, axisMax, niceStep);
-	ctx.maxPrice = axisMax;
-	ctx.minPrice = axisMin;
-	ctx.niceStep = niceStep;
-	ctx.unitY = ctx.priceChartHeight / (ctx.maxPrice - ctx.minPrice);
-
-	std::vector<STOCK::TimelinePoint> emptyTimeline;
-	ctx.timelinePoint = &emptyTimeline;
-	ctx.fullTimeline = &emptyTimeline;
-
-	memDC.SaveDC();
-	memDC.OffsetViewportOrg(stockListWidth + yAxisWidth, 0);
-
-	CTimelineChart::HoverState tlHover;
-	tlHover.viewMode = m_viewMode;
-	tlHover.isHoveringVolume = m_isHoveringVolume;
-	tlHover.hoveredBarIndex = m_hoveredBarIndex;
-	tlHover.hoveredData = m_hoveredData;
-	tlHover.hoverMa1 = m_hoverMa1; tlHover.hoverMa5 = m_hoverMa5;
-	tlHover.hoverMa10 = m_hoverMa10; tlHover.hoverMa20 = m_hoverMa20;
-	tlHover.hoverPrevMa1 = m_hoverPrevMa1; tlHover.hoverPrevMa5 = m_hoverPrevMa5;
-	tlHover.hoverPrevMa10 = m_hoverPrevMa10; tlHover.hoverPrevMa20 = m_hoverPrevMa20;
-	tlHover.hoverTip = m_hoverTip;
-	tlHover.timelinePriceTitleTip = m_timelinePriceTitleTip;
-	tlHover.timelineVolumeTitleTip = m_timelineVolumeTitleTip;
-	tlHover.timelineMacdTitleTip = m_timelineMacdTitleTip;
-	tlHover.timelineKdjTitleTip = m_timelineKdjTitleTip;
-	tlHover.timelineWrTitleTip = m_timelineWrTitleTip;
-	tlHover.timelineRsiTitleTip = m_timelineRsiTitleTip;
-	tlHover.showMA = m_showMA;
-	tlHover.showBollBands = m_showBollBands;
-	tlHover.showTrendView = m_showTrendView;
-	tlHover.showChipPeak = m_showChipPeak;
-	tlHover.expandedMode = m_expandedMode;
-	tlHover.timelineScrollOffset = m_timelineScrollOffset;
-	tlHover.timelineVisibleCount = m_timelineVisibleCount;
-	tlHover.timelineLastTotalPoints = m_timelineLastTotalPoints;
-	tlHover.stockId = m_stock_id;
-	tlHover.mousePos = m_mousePos;
-
-	m_timelineChart.DrawTimelineHeader(memDC, ctx, tlHover);
-	m_callAuctionChart.Draw(memDC, ctx, callAuctionData);
-
-	m_timelineChart.DrawPriceChartArea(memDC, ctx, origPriceTop, halfChartHeight, tlHover);
-	{
-		CIndicatorChart::HoverState volHover;
-		volHover.isHoveringVolume = m_isHoveringVolume;
-		volHover.hoveredBarIndex = m_hoveredBarIndex;
-		volHover.viewMode = m_viewMode;
-		volHover.timelineVolumeTitleTip = m_timelineVolumeTitleTip;
-		m_indicatorChart.DrawVolumeChartArea(memDC, ctx, origVolTop, halfChartHeight, false, volHover);
-	}
-
-	memDC.RestoreDC(-1);
-
-	// 按钮定位
-	{
-		int closeBtnW = g_data.RDPI(20);
-		int closeBtnH = g_data.RDPI(18);
-		int top = g_data.RDPI(2);
-		SafeSetWindowPos(m_btnClose, w - closeBtnW, top, closeBtnW, closeBtnH);
-		SafeSetWindowPos(m_btnKLine, w - closeBtnW * 2 - g_data.RDPI(40), top, g_data.RDPI(40), g_data.RDPI(22));
-		SafeSetWindowPos(m_btnMin30KLine, w - closeBtnW * 2 - g_data.RDPI(40) * 2, top, g_data.RDPI(40), g_data.RDPI(22));
-		SafeSetWindowPos(m_btnMin5KLine, w - closeBtnW * 2 - g_data.RDPI(40) * 3, top, g_data.RDPI(40), g_data.RDPI(22));
-		SafeSetWindowPos(m_btnTimeLine, w - closeBtnW * 2 - g_data.RDPI(40) * 4, top, g_data.RDPI(40), g_data.RDPI(22));
-	}
-	{
-		int obTitleH = g_data.RDPI(16);
-		int obBtnW = g_data.RDPI(34);
-		int obBtnH = min(obTitleH, g_data.RDPI(16));
-		int obBtnTop = headerHeight + (obTitleH - obBtnH) / 2;   // 盘口标题栏紧贴主标题栏下方
-		bool showObBtns = !isIndexKLine;
-		SafeSetWindowPos(m_btnChipPeak, w - obBtnW, obBtnTop, obBtnW, obBtnH);
-		SafeShowWindow(m_btnChipPeak, showObBtns);
-		SafeSetWindowPos(m_btnTickDetail, w - obBtnW * 2, obBtnTop, obBtnW, obBtnH);
-		SafeShowWindow(m_btnTickDetail, showObBtns);
-		SafeSetWindowPos(m_btnOrderBook, w - obBtnW * 3, obBtnTop, obBtnW, obBtnH);
-		SafeShowWindow(m_btnOrderBook, showObBtns);
-	}
-	SafeShowWindow(m_btnMA, false);
-	SafeShowWindow(m_btnBoll, false);
-	SafeShowWindow(m_btnIndicatorMACD, false);
-	SafeShowWindow(m_btnIndicatorCJL, false);
-	SafeShowWindow(m_btnIndicatorKDJ, false);
-	SafeShowWindow(m_btnIndicatorWR, false);
-	SafeShowWindow(m_btnIndicatorRSI, false);
-
-	if (!isIndexKLine)
-	{
-		// 盘口面板仅占上方，下方留给关联股票面板
-		m_orderBookPanel.Draw(memDC, chartWidth, w, g.orderBookPanelHeight, m_orderBook, klineData, m_viewMode);
-	}
 }
 
 void CFloatingWnd::DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const PaintData& d)
@@ -1756,8 +1578,8 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			}
 		}
 
-		// 双击位置过滤：仅响应右侧盘口的首行（最高/最低行）和买卖十档区域
-		// 行号: 0=最高/最低行, 1~5=卖五~卖一, 6~10=买一~买五
+		// 双击位置过滤：仅响应右侧盘口的首行（最高行）和买卖十档区域
+		// 行号: 0=最高行, 1~5=卖五~卖一, 6~10=买一~买五, 11=最低行（不参与命中）
 		// 盘口未绘制时（MX明细/筹码峰模式/大盘K线模式）不处理
 		bool isIndex = (GetStockPriority(m_stock_id) < 200);
 		bool isIndexKLine = isIndex && m_viewMode >= UI_VIEW_MIN5_KLINE;
@@ -2068,7 +1890,6 @@ void CFloatingWnd::OnRButtonDown(UINT nFlags, CPoint point)
 {
 	// 右键按界定顺序切到右侧下一个界面：总览 -> 分时 -> 5分 -> 30分 -> 日K；
 	// 已在最右侧（日K界面）时不再切换。
-	// 注意：枚举中总览与分时之间夹着竞价界面(UI_VIEW_AUCTION)，用显式数组跳过
 	static const UIViewMode kModeSeq[] = { UI_VIEW_OVERVIEW, UI_VIEW_TIMELINE,
 		UI_VIEW_MIN5_KLINE, UI_VIEW_MIN30_KLINE, UI_VIEW_DAY_KLINE };
 	for (size_t i = 0; i < _countof(kModeSeq) - 1; i++)
@@ -3168,7 +2989,7 @@ void CFloatingWnd::OnDrawItem(int nIDCtl, LPDRAWITEMSTRUCT lpDrawItemStruct)
 	else if (nID == IDC_INDICATOR_WR_BTN) { signalColor = m_wrSignalColor; isActive = (m_timelineIndicator == TimelineIndicator::WR); }
 	else if (nID == IDC_INDICATOR_RSI_BTN) { signalColor = m_rsiSignalColor; isActive = (m_timelineIndicator == TimelineIndicator::RSI); }
 	// 主模式按钮：当前界面用浅蓝色背景高亮，帮助快速识别所处界面
-	else if (nID == IDC_TIMELINE_BTN) { isModeBtn = true; isActive = (m_viewMode == UI_VIEW_TIMELINE || m_viewMode == UI_VIEW_AUCTION); }
+	else if (nID == IDC_TIMELINE_BTN) { isModeBtn = true; isActive = (m_viewMode == UI_VIEW_TIMELINE); }
 	else if (nID == IDC_MIN5_KLINE_BTN) { isModeBtn = true; isActive = (m_viewMode == UI_VIEW_MIN5_KLINE); }
 	else if (nID == IDC_MIN30_KLINE_BTN) { isModeBtn = true; isActive = (m_viewMode == UI_VIEW_MIN30_KLINE); }
 	else if (nID == IDC_KLINE_BTN) { isModeBtn = true; isActive = (m_viewMode == UI_VIEW_DAY_KLINE); }
@@ -3258,7 +3079,6 @@ void CFloatingWnd::EnsureChipPeakData()
 			// 通过 StockFetchThread 后台任务队列执行，避免创建临时线程
 			std::wstring stockId = m_stock_id;
 			CStockFetchThread::Instance().PostBackgroundTask([stockId]() {
-				CStockFetchThread::Instance().FetchStockBasic(stockId);
 				CStockFetchThread::Instance().FetchChipDistribution(stockId);
 				// UI刷新由1秒定时器检查dirty标识驱动，此处仅更新数据
 				});
