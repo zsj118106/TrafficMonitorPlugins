@@ -24,6 +24,7 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 	{
 		m_priceCumVolMap.clear();
 		m_priceCumVolPrev.clear();
+		m_transLines.clear();
 		m_minuteNets.clear();
 		m_minuteCode.clear();
 		m_priceCumVolCode.clear();
@@ -84,7 +85,7 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 
 // 从数据库刷新成交相关缓存（渲染层不再查库，由本函数内部节流）：
 // 1. 各价格档位累计成交量（同一股票2秒节流）
-// 2. 最近20分钟分钟级净流入（同一股票3秒节流）
+// 2. 最近10条逐笔成交和最近20分钟分钟级净流入（同一股票3秒节流）
 // 末尾统一重算累计/区间净流入
 void MarketOrderBook::RefreshTransCache()
 {
@@ -122,11 +123,24 @@ void MarketOrderBook::RefreshTransCache()
 		}
 	}
 
-	// ---- 2. 最近20分钟分钟级净流入（3秒节流）----
+	// ---- 2. 最近10条逐笔成交 + 最近20分钟分钟级净流入（3秒节流）----
 	if (m_code != m_minuteCode || now - m_lastMinuteRefreshTick >= 3000)
 	{
 		m_minuteCode = m_code;
 		m_lastMinuteRefreshTick = now;
+
+		m_transLines.clear();
+		auto transactions = g_data.GetDbManager().LoadLatestTransactions(m_code, 10);
+		for (const auto& t : transactions)
+		{
+			TransLine line;
+			line.timeKey = CCommon::StrToUnicode(t.timeKey.c_str());
+			line.price = t.price;
+			line.vol = t.vol;
+			line.buyOrSell = t.buyOrSell;
+			m_transLines.push_back(std::move(line));
+		}
+
 		RefreshMinuteNets();
 	}
 

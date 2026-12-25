@@ -1926,7 +1926,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				COLORREF iopvColor = COLOR_BG_PURPLE;
 				CString iopvVal;
 				iopvVal.Format(_T("%.4f"), ctx.realtimeData.iopv);
-				items.push_back({ _T("     净:"), iopvVal, iopvColor });
+				items.push_back({ _T(" 净:"), iopvVal, iopvColor });
 			}
 		}
 

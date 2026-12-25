@@ -34,6 +34,15 @@ public:
 		long long activeSellVol{ 0 };  // 主动卖(buyOrSell=1)累计手
 	};
 
+	// 逐笔成交行（渲染层直接显示）
+	struct TransLine
+	{
+		std::wstring timeKey;      // 时间 HH:MM
+		double price{ 0.0 };       // 成交价格
+		long long vol{ 0 };        // 成交量（手）
+		int buyOrSell{ 0 };        // 0=主动买，1=主动卖
+	};
+
 	// 分钟级净流入行（渲染层直接显示）
 	struct MinuteNet
 	{
@@ -46,7 +55,7 @@ public:
 public:
 	void UpdateFromStockInfo(const STOCK::StockInfo& info);
 
-	// 刷新数据库缓存：各价格档位累计成交量（2秒节流）+ 最近20分钟分钟级净流入（3秒节流）
+	// 刷新数据库缓存：各价格档位累计成交量（2秒节流）+ 最近10条逐笔成交和20分钟分钟级净流入（3秒节流）
 	// 并重算累计/区间净流入。渲染层每帧调用即可，内部有节流。
 	void RefreshTransCache();
 
@@ -81,6 +90,9 @@ public:
 	std::pair<long long, long long> GetCumVol(double price) const;
 	// 卖一(isAskSide=true)/买一后方累计主动成交量的瞬时变化量（手）
 	long long GetOrderDeltaLots(double price, bool isAskSide) const;
+
+	// 逐笔成交（最新在前，最多10条），供无关联股票时的盘口下方区域使用
+	const std::vector<TransLine>& GetTransLines() const { return m_transLines; }
 
 	// 分钟级净流入（按时间升序，最多20分钟，末尾为当前分钟）
 	// 盘口面板取最近10条，MX明细界面取全部20条
@@ -146,6 +158,9 @@ private:
 	std::map<long long, PriceCumVol> m_priceCumVolPrev;
 	std::wstring m_priceCumVolCode;      // 已加载累计成交量的股票代码
 	DWORD m_lastCumVolRefreshTick{ 0 };  // 上次刷新累计成交量的时机(ms)
+
+	// 逐笔成交缓存（最新在前，最多10条），与分钟级净流入共用刷新节流
+	std::vector<TransLine> m_transLines;
 
 	// 分钟级净流入缓存（按时间升序，最多20分钟，末尾为当前分钟）
 	std::vector<MinuteNet> m_minuteNets;

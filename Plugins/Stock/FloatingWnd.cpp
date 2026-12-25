@@ -741,7 +741,7 @@ PaintGeom CFloatingWnd::CalcPaintGeom(int w, int h)
 	{
 		// 走势图:成交量:底部指标区 = 3:1:2（底部指标区由MACD与KDJ/WR/RSI共用）
 		g.priceChartHeight = chartArea / 2;
-		g.volumeChartHeight = chartArea / 4;
+		g.volumeChartHeight = chartArea / 5;
 		const int indicatorArea = chartArea - g.priceChartHeight - g.volumeChartHeight;
 		if (m_showKdjChart)
 		{
@@ -916,14 +916,22 @@ void CFloatingWnd::DrawStatusBars(CDC& memDC, const PaintGeom& g)
 {
 	memDC.SetBkMode(TRANSPARENT);
 
-	// 右侧盘口下方的关联股票面板：左侧名称列与盘口价格列同宽，平均涨跌幅1行，其后固定10行
+	// 右侧盘口下方：有关联股票时显示关联面板，否则显示最近10条逐笔成交
 	if (g.rightPanelHeight > 0 && !m_showTickDetail && !m_showChipPeak)
 	{
-		int nameColW = m_orderBookPanel.GetPriceColumnWidth();
-		if (nameColW <= 0)
-			nameColW = g_data.RDPI(30);
-		m_statusBarPanel.DrawRelatedRightPanel(memDC, g.chartWidth, g.w,
-			g.rightPanelTop, g.rightPanelHeight, m_stock_id, m_viewMode, nameColW);
+		if (g_data.GetRelatedStocks(m_stock_id).empty())
+		{
+			m_orderBookPanel.DrawLatestTransactions(memDC, g.chartWidth, g.w,
+				g.rightPanelTop, g.rightPanelHeight, m_orderBook);
+		}
+		else
+		{
+			int nameColW = m_orderBookPanel.GetPriceColumnWidth();
+			if (nameColW <= 0)
+				nameColW = g_data.RDPI(30);
+			m_statusBarPanel.DrawRelatedRightPanel(memDC, g.chartWidth, g.w,
+				g.rightPanelTop, g.rightPanelHeight, m_stock_id, m_viewMode, nameColW);
+		}
 	}
 
 	// 底部系统状态栏
@@ -1369,7 +1377,7 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 	{
 		// 走势图:成交量:底部指标区 = 3:1:2（底部指标区由MACD与KDJ/WR/RSI共用）
 		priceChartHeight = chartArea / 2;
-		volumeChartHeight = chartArea / 4;
+		volumeChartHeight = chartArea / 5;
 		const int indicatorArea = chartArea - priceChartHeight - volumeChartHeight;
 		if (m_showKdjChart)
 		{

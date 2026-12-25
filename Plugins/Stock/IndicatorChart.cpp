@@ -353,10 +353,8 @@ namespace
 		geom.barUnitY = (height / 2.0f - g_data.RDPI(2)) / static_cast<float>(barMaxAbs > 0 ? barMaxAbs : 1.0);
 		geom.xSlots = (xAxisPoints > 0) ? xAxisPoints : totalPts;
 		int slotWidth = geom.xSlots > 0 ? width / geom.xSlots : 1;
-		// MACD柱之间的间隔固定为3像素：柱宽 = 槽位宽 - 间隔
-		// （槽位过窄时柱宽最小保留2px，避免柱子消失；此时实际间隔会小于3）
-		const int fixedBarGap = 3;
-		geom.barWidth = max(2, slotWidth - fixedBarGap);
+		// MACD柱宽在所有界面统一固定为2像素
+		geom.barWidth = 2;
 		geom.halfSlot = slotWidth / 2;
 		return geom;
 	}

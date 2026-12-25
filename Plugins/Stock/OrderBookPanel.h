@@ -26,6 +26,9 @@ public:
 	// left,right: 面板左右边界；height: 面板总高度（含盘口标题栏）
 	void DrawTickDetail(CDC& memDC, int left, int right, int height, const MarketOrderBook& book);
 
+	// 无关联股票时，在盘口下方显示最近10条逐笔成交（最新在最下方）
+	void DrawLatestTransactions(CDC& memDC, int left, int right, int top, int height, const MarketOrderBook& book);
+
 	// 最近一次绘制的价格列宽度（买卖十档价格文本的预留宽度），供右侧关联面板左名称列对齐；
 	// 盘口未绘制时返回 0
 	int GetPriceColumnWidth() const { return m_layoutValid ? m_layout.priceColW : 0; }

@@ -380,6 +380,120 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 }
 
 // ============================================================================
+// 无关联股票时的盘口下方区域：最近10条逐笔成交，最新在最下方
+// ============================================================================
+void COrderBookPanel::DrawLatestTransactions(CDC& memDC, int left, int right, int top, int height,
+	const MarketOrderBook& book)
+{
+	const int panelW = right - left;
+	if (panelW <= 0 || height <= 0)
+		return;
+
+	memDC.FillSolidRect(left, top, panelW, height, RGB(250, 250, 250));
+	memDC.SetBkMode(TRANSPARENT);
+
+	const auto& lines = book.GetTransLines();
+	const int rowCount = 10;
+	const int showCount = min(rowCount, static_cast<int>(lines.size()));
+	if (showCount <= 0)
+		return;
+
+	struct DisplayLine
+	{
+		CString leftText;
+		CString valueText;
+		COLORREF color{ COLOR_BLACK };
+	};
+	std::vector<DisplayLine> displayLines;
+	displayLines.reserve(showCount);
+
+	// 缓存按最新在前，预先按显示顺序整理最近10条，最新成交落在最下方
+	for (int row = 0; row < showCount; ++row)
+	{
+		const auto& t = lines[showCount - 1 - row];
+		DisplayLine line;
+		const bool isSell = (t.buyOrSell == 1);
+		line.color = isSell ? COLOR_GREEN_DOWN : COLOR_RED_UP;
+		CString timeStr(t.timeKey.c_str());
+		CString priceStr;
+		priceStr.Format(L"%.3f", t.price);
+		line.leftText = timeStr + L"  " + priceStr;
+
+		// 成交额（元）：不足1万直接显示，否则折算为万并保留2位小数
+		const double turnover = t.price * static_cast<double>(t.vol) * 100.0;
+		if (std::abs(turnover) >= 10000.0)
+			line.valueText.Format(L"%.2f万", turnover / 10000.0);
+		else
+			line.valueText.Format(L"%lld", static_cast<long long>(turnover));
+		displayLines.push_back(std::move(line));
+	}
+
+	const int textX = left + g_data.RDPI(5) + 3;
+	const int rowH = max(1, height / rowCount);
+	const int availableW = right - textX - g_data.RDPI(2);
+	CFont* oldFont = memDC.GetCurrentFont();
+	int fontH = max(6, static_cast<int>(rowH * 0.65));
+	CFont rowFont;
+
+	// 以实际内容最宽的一行为准自动缩小，保证所有字段均能在同一行显示
+	while (true)
+	{
+		rowFont.CreateFont(-fontH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+			DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
+		memDC.SelectObject(&rowFont);
+		bool fits = true;
+		for (const auto& line : displayLines)
+		{
+			const int requiredW = memDC.GetTextExtent(line.leftText).cx + g_data.RDPI(8)
+				+ memDC.GetTextExtent(line.valueText).cx;
+			if (requiredW > availableW)
+			{
+				fits = false;
+				break;
+			}
+		}
+		if (fits || fontH <= 6)
+			break;
+		memDC.SelectObject(oldFont);
+		rowFont.DeleteObject();
+		--fontH;
+	}
+
+	CPen* oldPen = memDC.GetCurrentPen();
+	for (int row = 0; row < showCount; ++row)
+	{
+		const auto& line = displayLines[row];
+		const int y = top + row * height / rowCount;
+		const int h = top + (row + 1) * height / rowCount - y;
+		if (h <= 0)
+			continue;
+
+		if (row > 0)
+		{
+			CPen sepPen(PS_SOLID, 1, RGB(230, 230, 230));
+			memDC.SelectObject(&sepPen);
+			memDC.MoveTo(left, y);
+			memDC.LineTo(right, y);
+			memDC.SelectObject(oldPen);
+		}
+
+		const int textY = y + max(0, (h - memDC.GetTextExtent(L"00").cy) / 2);
+		memDC.SetTextColor(line.color);
+		memDC.TextOut(textX, textY, line.leftText);
+
+		const int dirX = right - g_data.RDPI(2);
+		const int valueW = memDC.GetTextExtent(line.valueText).cx;
+		int valueX = dirX - valueW - g_data.RDPI(12);
+		valueX = max(valueX, textX + memDC.GetTextExtent(line.leftText).cx + g_data.RDPI(8));
+		memDC.TextOut(valueX, textY, line.valueText);
+	}
+
+	memDC.SelectObject(oldPen);
+	memDC.SelectObject(oldFont);
+}
+
+// ============================================================================
 // 辅助渲染函数（纯GDI绘制，不做数据计算）
 // ============================================================================
 
@@ -450,12 +564,12 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 			oldFont->GetLogFont(&lf);
 			// 字号缩小 1/4 = 变成原来的 3/4。负值表示字符高度，MulDiv 可保持符号与四舍五入
 			if (lf.lfHeight != 0)
-				lf.lfHeight = -MulDiv(-lf.lfHeight, 3, 4);   // -14 -> -11，-16 -> -12
+				lf.lfHeight = -MulDiv(-lf.lfHeight, 3, 5);   // -14 -> -11，-16 -> -12
 			else
 				lf.lfHeight = -12;                            // 兜底：GetLogFont 拿到 0 的情况
 
 			if (lf.lfWidth != 0)                              // 等宽字体才需要，一般字体为 0
-				lf.lfWidth = MulDiv(lf.lfWidth, 3, 4);
+				lf.lfWidth = MulDiv(lf.lfWidth, 3, 5);
 
 			lf.lfQuality = CLEARTYPE_QUALITY;                 // 小字号必开，否则发虚
 
@@ -479,6 +593,12 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 	CFont* oldFont = memDC.GetCurrentFont();
 	LOGFONT lf;
 	oldFont->GetLogFont(&lf);
+	// 挂单量与剩余排队量字号缩小 1/4（变为原来的 3/4），瞬时变化量仍用原字号
+	if (lf.lfHeight != 0)
+		lf.lfHeight = -MulDiv(-lf.lfHeight, 3, 4);
+	if (lf.lfWidth != 0)
+		lf.lfWidth = MulDiv(lf.lfWidth, 3, 4);
+	lf.lfQuality = CLEARTYPE_QUALITY;   // 小字号必开，否则发虚
 	CFont smallFont;
 	smallFont.CreateFontIndirect(&lf);
 	memDC.SelectObject(&smallFont);
@@ -499,13 +619,13 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 			rightEdge -= cumVolW;
 		}
 	}
+	memDC.SelectObject(oldFont);   // 瞬时变化量恢复原字号
 	if (!row.diffVol.IsEmpty())
 	{
 		memDC.SetTextColor(row.diffVolColor);
 		int raSuffixW = memDC.GetTextExtent(row.diffVol).cx;
 		memDC.TextOut(rightEdge - raSuffixW, y + g_data.RDPI(1), row.diffVol);
 	}
-	memDC.SelectObject(oldFont);
 }
 
 int COrderBookPanel::GetNetRatioColorIndex(double ratio)
