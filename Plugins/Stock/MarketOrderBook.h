@@ -73,9 +73,10 @@ public:
 	bool IsETF() const { return m_isEtf; }
 	const std::wstring& GetCode() const { return m_code; }
 
-	// 最高/最低行显示文本（Update时预格式化）
+	// 最高/最低/均价行显示文本（Update时预格式化）
 	const CString& GetHighText() const { return m_highText; }
 	const CString& GetLowText() const { return m_lowText; }
+	const CString& GetAvgText() const { return m_avgText; }
 
 	// 累计净流入（整日，元）
 	double GetCumNetInflow() const { return m_cumNetInflow; }
@@ -143,8 +144,9 @@ private:
 	long long m_maxOrderVol{ 0 };   // 五档最大挂单量（Update时缓存）
 
 	// 缓存的派生结果（Update/Refresh时一次性计算）
-	CString m_highText;      // "H:xx +yy" 预格式化
-	CString m_lowText;       // "L:xx +yy" 预格式化
+	CString m_highText;      // "最高:xx +yy" 预格式化
+	CString m_lowText;       // "最低:xx +yy" 预格式化
+	CString m_avgText;       // "均值:xx +yy" 预格式化
 	double m_cumNetInflow{ 0 };      // 整日累计净流入（元）
 	double m_intervalNetInflow{ 0 }; // 区间净流入（元）
 

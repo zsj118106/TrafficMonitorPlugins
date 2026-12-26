@@ -102,9 +102,6 @@ protected:
 	afx_msg void OnBnClickedIndicatorKDJBtn();
 	afx_msg void OnBnClickedIndicatorWRBtn();
 	afx_msg void OnBnClickedIndicatorRSIBtn();
-	afx_msg void OnBnClickedChipPeakBtn();
-	afx_msg void OnBnClickedOrderBookBtn();
-	afx_msg void OnBnClickedTickDetailBtn();
 	afx_msg void OnBnClickedExpandBtn();
 	afx_msg void OnBnClickedToggleStockListBtn();
 	afx_msg void OnLButtonDblClkModeSwitch();  // 左键双击按顺序切到左侧界面（对称右键）
@@ -159,6 +156,8 @@ private:
 	afx_msg void OnDrawItem(int nIDCtl, LPDRAWITEMSTRUCT lpDrawItemStruct);
 	void UpdateModeButtons();
 	void UpdatePeriodComboVisibility();
+	// 右侧盘口标题栏：靠右显示ETF净值（原分时走势图标题栏净值移至此）
+	void DrawOrderBookTitleBar(CDC& memDC, const PaintGeom& g, const STOCK::StockInfo& realtimeData);
 	void ApplySignalColors(COLORREF bollColor, COLORREF macdColor, COLORREF kdjColor, COLORREF wrColor, COLORREF rsiColor, COLORREF maColor);
 
 	CTransparentWnd m_CTransparentWnd;
@@ -182,9 +181,6 @@ private:
 	CButton m_btnIndicatorKDJ;   // KDJ指标按钮
 	CButton m_btnIndicatorWR;    // W&R指标按钮
 	CButton m_btnIndicatorRSI;   // RSI指标按钮
-	CButton m_btnChipPeak;       // 筹码峰按钮
-	CButton m_btnOrderBook;      // 盘口按钮（与筹码峰按钮切换）
-	CButton m_btnTickDetail;     // 成交明细按钮（MX）
 	CFont m_chipPeakFont;        // 筹码峰按钮小字体
 	std::wstring m_stock_id;
 	UIViewMode m_viewMode{ defualt_view_mode };  // 当前界面视图模式

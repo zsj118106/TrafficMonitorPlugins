@@ -58,16 +58,25 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 			m_maxOrderVol = info.bidLevels[i].volume;
 	}
 
-	// 预格式化最高/最低行文本："最高:价格 与现价差值"、"最低:价格 与现价差值"
+	// 预格式化最高/最低/均价行文本："xxx:价格 与现价差值"（符号在更新时确定）
 	double highDiff = info.highPrice - info.currentPrice;
 	double lowDiff = info.lowPrice - info.currentPrice;
 	CString highSign = highDiff >= 0 ? _T("+") : _T("");
 	CString lowSign = lowDiff >= 0 ? _T("+") : _T("");
 
+	// 实时均价 = 成交额/成交量（与分时图均价线同口径）；无成交量时回退到现价，避免显示0
+	double avgPrice = info.GetAveragePrice();
+	if (avgPrice <= 0)
+		avgPrice = info.currentPrice;
+	double avgDiff = avgPrice - info.currentPrice;
+	CString avgSign = avgDiff >= 0 ? _T("+") : _T("");
+
 	m_highText.Format(_T("最高:%s   %s%s"), CCommon::FormatETFPrice(info.highPrice),
 		highSign.GetString(), CCommon::FormatETFPrice(highDiff));
 	m_lowText.Format(_T("最低:%s   %s%s"), CCommon::FormatETFPrice(info.lowPrice),
 		lowSign.GetString(), CCommon::FormatETFPrice(lowDiff));
+	m_avgText.Format(_T("均值:%s   %s%s"), CCommon::FormatETFPrice(avgPrice),
+		avgSign.GetString(), CCommon::FormatETFPrice(avgDiff));
 }
 
 // 从数据库刷新成交相关缓存（渲染层不再查库，由本函数内部节流）：

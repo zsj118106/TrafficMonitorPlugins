@@ -112,6 +112,10 @@ inline bool CreateFittedTitleFont(CDC& dc, const CString& sampleText, int availa
 // 字体缩放百分比（相对内存DC默认字体，100=不缩放，>100 放大）；两者相互独立，可分别调整
 constexpr int MAIN_HEADER_FONT_SCALE = 95;   // 主标题栏
 constexpr int AXIS_LABEL_FONT_SCALE = 92;    // 坐标轴刻度标签（左侧价格/成交量）
+// 图表标题栏统一字体：走势图、成交量、净流入、MACD 使用同一基准比例与最小字号，
+// 空间不足时再按可用宽高等比缩小，保证宽列下四者字号一致
+constexpr int TITLE_BAR_FONT_SCALE = 128;
+constexpr int TITLE_BAR_MIN_FONT_HEIGHT = 9;
 
 // 创建按比例缩小后的界面字体（用于价格/成交量刻度标签等），scalePercent 为百分比
 // 说明：内存DC默认的 System 是光栅字体，无法缩放到任意字号，因此统一改用 TrueType 字体

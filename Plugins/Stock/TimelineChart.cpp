@@ -1351,6 +1351,71 @@ void CTimelineChart::DrawMin5KLinePriceChart(CDC& memDC, const TimelineDrawConte
 		}
 	}
 
+	// 当日累计均价线（金色，与分时走势图均价线一致）：
+	// 必须从完整 klineData 中当日第一根K线开始累加，不能从可见窗口首根起算，
+	// 否则分屏列（24根）与单独5/30分钟界面（48/60根）会因累计起点不同而画出不同的均价线。
+	// 以每根K线的 成交量*收盘价 近似成交额，累计成交额/累计成交量得到均价。
+	{
+		CPen avgLinePen(PS_SOLID, 1, RGB(153, 120, 1));
+		CPen* pOldAvgPen = memDC.SelectObject(&avgLinePen);
+
+		auto getDay = [](const STOCK::KLinePoint& kp) -> std::string {
+			return kp.day.length() >= 10 ? kp.day.substr(0, 10) : std::string();
+			};
+
+		// 回溯到可见首根所属交易日的首根K线（仅在该交易日内回溯，跨日即停）
+		const std::string firstVisibleDay = getDay(klineData[klineStartIdx]);
+		int calcStartIdx = klineStartIdx;
+		if (!firstVisibleDay.empty())
+		{
+			while (calcStartIdx > 0 && getDay(klineData[calcStartIdx - 1]) == firstVisibleDay)
+				--calcStartIdx;
+		}
+
+		bool firstAvgPoint = true;
+		std::string curDay;
+		double sumAmount = 0.0;
+		double sumVolume = 0.0;
+		for (int idx = calcStartIdx; idx < klineEndIdx; idx++)
+		{
+			const auto& kp = klineData[idx];
+			if (kp.close <= 0) continue;
+
+			std::string day = getDay(kp);
+			if (day != curDay)
+			{
+				curDay = day;
+				sumAmount = 0.0;
+				sumVolume = 0.0;
+				if (idx >= klineStartIdx) firstAvgPoint = true;  // 跨交易日断开曲线
+			}
+			if (kp.volume > 0)
+			{
+				sumAmount += static_cast<double>(kp.volume) * kp.close;
+				sumVolume += static_cast<double>(kp.volume);
+			}
+			if (idx < klineStartIdx || sumVolume <= 0) continue;  // 前置K线只参与累计，不绘制
+
+			double avgPrice = sumAmount / sumVolume;
+			if (avgPrice <= 0) continue;
+
+			int i = idx - klineStartIdx;
+			int centerX = static_cast<int>(ctx.chartWidth / static_cast<float>(totalPoints) * i) + static_cast<int>(barTotalWidth / 2);
+			int py = ctx.priceChartTop + ctx.priceChartHeight - static_cast<int>(round((avgPrice - minPrice) * unitY));
+			py = max(ctx.priceChartTop, min(py, ctx.priceChartTop + ctx.priceChartHeight));
+			if (firstAvgPoint)
+			{
+				memDC.MoveTo(centerX, py);
+				firstAvgPoint = false;
+			}
+			else
+			{
+				memDC.LineTo(centerX, py);
+			}
+		}
+		memDC.SelectObject(pOldAvgPen);
+	}
+
 	if (hover.showMA)
 	{
 		// MA5/MA10/MA20均线配色
@@ -1769,7 +1834,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 	int oldBkMode = memDC.SetBkMode(TRANSPARENT);
 
 	CRect priceTitleRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
-	memDC.FillSolidRect(priceTitleRect, RGB(245, 245, 245));
+	memDC.FillSolidRect(priceTitleRect, COLOR_LIGHT_BLUE);
 
 	// 标题栏字体按可用宽高自适应，并裁剪到标题栏范围内，避免窄列下文字超出范围
 	int titleSavedDC = memDC.SaveDC();
@@ -1779,19 +1844,10 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		CString sampleText;
 		if (!hover.timelinePriceTitleTip.IsEmpty())
 			sampleText = hover.timelinePriceTitleTip;
-		else if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
-			sampleText = _T("上:9999.99中:9999.99");
-		else if (ctx.priceTitleMode == PriceTitleMode::IopvPremium && ctx.realtimeData.IsETF())
-			sampleText = _T("上:9999.99中:9999.99          溢:+99.99%净:9.9999");
-		else if (ctx.priceTitleMode != PriceTitleMode::Default)
-			sampleText = _T("上:9999.99中:9999.99 均:9999.99");
-		else if (hover.viewMode == UI_VIEW_DAY_KLINE)
-			sampleText = _T("开:9999.99收:9999.99上:9999.99中:9999.99");
-		else if (hover.viewMode == UI_VIEW_MIN5_KLINE || hover.viewMode == UI_VIEW_MIN30_KLINE)
-			sampleText = _T("现:9999.99上:9999.99中:9999.99 净:9.9999 溢:+99.99%");
 		else
-			sampleText = _T("现:9999.99 净:9.9999 溢:+99.99%");
-		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont, 11, 128))
+			sampleText = _T("上:9999.99");
+		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont,
+			TITLE_BAR_MIN_FONT_HEIGHT, TITLE_BAR_FONT_SCALE))
 			memDC.SelectObject(&titleFitFont);
 	}
 
@@ -1839,18 +1895,14 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 
 		if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
 		{
-			// 30分钟/5分钟列：走势图标题栏展示最新布林上轨、中轨（下轨移至下方净流入图标题栏）
+			// 30分钟/5分钟列：走势图标题栏仅展示最新布林上轨（中轨在下方图、下轨在MACD图标题栏）
 			bool hasBoll = false;
 			if (ctx.indicatorModel)
 			{
 				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-				double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
-				double bollDn = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollLower(), ctx.startIndex, ctx.visibleCount);
-				if (bollUp > 0 && bollDn > 0)
+				if (bollUp > 0)
 				{
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
-					if (bollMid > 0)
-						items.push_back({ _T(" 中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
 					hasBoll = true;
 				}
 			}
@@ -1877,16 +1929,12 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		}
 		else
 		{
-			// 分时右列：右侧展示最新布林上轨、中轨（下轨移至下方净流入图标题栏）
+			// 分时右列：右侧仅展示最新布林上轨（中轨在下方图、下轨在MACD图标题栏）
 			if (ctx.indicatorModel)
 			{
 				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-				double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
 				if (bollUp > 0)
 					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
-
-				if (bollMid > 0)
-					items.push_back({ _T(" 中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
 			}
 
 			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
@@ -1896,24 +1944,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				avgPrice = isHovering ? hover.hoverMa1 : ctx.ma1;
 			items.push_back({ _T("均:"), CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });*/
 
-			if (ctx.realtimeData.IsETF())
-			{
-				// 溢价率：正红、负绿
-				/*double premRate = ctx.realtimeData.iopvPremiumRate;
-				CString premVal;
-				if (premRate >= 0)
-					premVal.Format(_T("+%.2f%%"), premRate);
-				else
-					premVal.Format(_T("%.2f%%"), premRate);
-				COLORREF premColor = premRate > 0 ? COLOR_RED_UP : (premRate < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
-				items.push_back({ _T(" 溢:"), premVal, premColor });*/
-
-				// 净值：高于现价红、低于现价绿
-				COLORREF iopvColor = COLOR_BG_PURPLE;
-				CString iopvVal;
-				iopvVal.Format(_T("%.4f"), ctx.realtimeData.iopv);
-				items.push_back({ _T(" 净:"), iopvVal, iopvColor });
-			}
+			// 净值已移至右侧盘口标题栏显示
 		}
 
 		// 右对齐绘制

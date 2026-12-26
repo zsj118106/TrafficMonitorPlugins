@@ -18,7 +18,7 @@ void CChipPeakPanel::Draw(CDC& memDC, int left, int right, int height, const STO
 	const int topOffset = headerHeight + obTitleH;  // 内容从主标题栏+盘口标题栏下方开始
 	const int panelW = right - left;
 	// 绘制盘口标题栏背景（在主标题栏下方）
-	memDC.FillSolidRect(left, headerHeight, panelW, obTitleH, RGB(245, 245, 245));
+	memDC.FillSolidRect(left, headerHeight, panelW, obTitleH, COLOR_LIGHT_BLUE);
 	const int rowHeight = (height - obTitleH) / totalRows;
 	const int panelH = height - obTitleH;
 	if (panelW <= 0 || panelH <= 0)

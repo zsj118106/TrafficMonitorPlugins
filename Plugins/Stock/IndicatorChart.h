@@ -110,7 +110,7 @@ private:
 	void DrawSectionGridAndTimeLabels(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight, bool drawTimeLabels);
 
 	// ===== 标题栏绘制（与区域正文分离，各标题栏只负责自身文字） =====
-	// MACD标题栏：DIF/DEA数值（悬停读tip，否则读模型缓存） + DIF趋势箭头
+	// MACD标题栏：左侧KDJ实时J值 + 右侧布林下轨
 	void DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH, const HoverState& hover);
 
 	// KDJ标题栏：K/D/J数值 + J值趋势箭头

@@ -4,6 +4,7 @@
 #include "Common.h"
 #include <string>
 #include <vector>
+#include "ChartColors.h"
 
 // 盘口面板渲染层（纯视图）
 // 职责：只读 MarketOrderBook 数据模型的缓存结果并完成 GDI 绘制，
@@ -33,7 +34,8 @@ public:
 	// 盘口未绘制时返回 0
 	int GetPriceColumnWidth() const { return m_layoutValid ? m_layout.priceColW : 0; }
 
-	// 双击命中测试：检测点是否在右侧盘口的最高行(0)或买卖十档(1~5=卖五~卖一, 6~10=买一~买五)上
+	// 双击命中测试：检测点是否在右侧盘口的最高行(0)或买卖十档(1~5=卖五~卖一, 7~11=买一~买五)上
+	// 行号: 0=最高, 1~5=卖五~卖一, 6=均值, 7~11=买一~买五, 12=最低（均值/最低行不参与命中）
 	// 命中时返回true并输出rowIdx；仅盘口(Draw)最近一次绘制时生效，
 	// 明细(MX)模式/筹码峰模式因盘口未绘制而返回false。clientPos为FloatingWnd客户区坐标
 	bool HitTestOrderBook(const CPoint& clientPos, int& rowIdx) const;
@@ -94,14 +96,40 @@ private:
 	};
 
 	// ===== 精简版盘口（新版Draw）用到的子项 =====
-	// 绘制最高/最低行（直接使用模型预格式化文本）
+	// 绘制最高/均值/最低行（直接使用模型预格式化文本）
 	void DrawHighLow(CDC& memDC, const LayoutContext& lc, const MarketOrderBook& book);
 
-	// 辅助：绘制单行盘口文本（含小号后缀、右对齐后缀）
-	// x, y: 文本绘制坐标；rowWidth: 文本区宽度
-	// rowLeft, rowTop, rowHeight: 当前行的左边界、顶部、高度（基金净值紫色横线据此定位）
+	// 下方成交明细区（净流入汇总 + 最近10条逐笔成交）的行数据
+	struct DetailRow
+	{
+		CString timeText;    // 分钟 HH:MM，同一分钟仅首行显示
+		CString priceText;
+		CString amountText;
+		COLORREF color{ COLOR_BLACK };
+	};
+
+	struct DetailData
+	{
+		std::vector<DetailRow> rows;
+		CString summaryLabel;   // "净流入:"
+		CString summaryValue;   // 如 "-3928.6万"
+		COLORREF summaryColor{ COLOR_BLACK };
+	};
+
+	// 构建下方成交明细行数据（含净流入汇总），纯格式化，不做数据查询
+	void BuildDetailData(const MarketOrderBook& book, DetailData& data) const;
+
+	// 统一计算「最高/最低/买卖十档/净流入/成交明细」共用字号与列间距：
+	// 先按盘口行高取基准字号，放不下时先压缩列间距，仍放不下才整体一起缩小字号，
+	// 保证右侧盘口所有字体大小完全一致（各自缩放会出现净流入比最高/最低小一号的问题）
+	// left/right: 面板左右边界；textX: 文本起始X；rowH: 盘口统一行高
+	void FitDetailFont(CDC& memDC, int left, int right, int textX, int rowH, const MarketOrderBook& book);
+
+	// 辅助：绘制单行盘口文本（含背景条、右对齐后缀）
+	// x: 文本绘制起点；rowWidth: 文本区宽度
+	// rowLeft, rowTop, rowHeight: 当前行的左边界、顶部、高度（背景条与净值紫线据此定位）
 	// priceColW: 价格列固定宽度（买卖共用），挂单量起点与背景宽度据此计算
-	void DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, int x, int y, int rowWidth,
+	void DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, int x, int rowWidth,
 		int rowLeft, int rowTop, int rowHeight, STOCK::Volume maxVol, int priceColW);
 
 	// 辅助：绘制一组盘口行
@@ -117,8 +145,9 @@ private:
 	LayoutContext m_layout;
 	bool m_layoutValid{ false };
 
-	// Draw时按盘口统一行高算好的字号：最高/最低/净流入/成交明细共用，保证字号一致。
-	// 不能由下方区域用自身行高计算——rightPanelHeight整除11的结果可能比盘口行高小1px，
+	// Draw时统一计算好的字号与列间距：右侧盘口全部文字（最高/最低/买卖十档/净流入/成交明细）共用，
+	// 保证字号完全一致。不能由下方区域用自身行高计算——rightPanelHeight整除11的结果可能比盘口行高小1px，
 	// 导致下方字号比最高/最低行小一号
 	int m_detailFontH{ 0 };
+	int m_detailColGap{ 0 };
 };

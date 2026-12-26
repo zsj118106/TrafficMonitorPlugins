@@ -183,12 +183,9 @@ enum {
 	IDC_INDICATOR_WR_BTN = 1015,
 	IDC_INDICATOR_RSI_BTN = 1016,
 	IDC_INDICATOR_MACD_SIGNAL_BTN = 1017,
-	IDC_CHIP_PEAK_BTN = 1018,
-	IDC_ORDER_BOOK_BTN = 1019,
 	IDC_EXPAND_BTN = 1020,
 	IDC_TOGGLE_STOCK_LIST_BTN = 1021,
 	IDC_REFRESH_TIMER = 1023,
-	IDC_TICK_DETAIL_BTN = 1024,
 	IDC_BOLL_BLINK_TIMER = 1025
 };
 
@@ -224,9 +221,6 @@ BEGIN_MESSAGE_MAP(CFloatingWnd, CWnd)
 	ON_BN_CLICKED(IDC_INDICATOR_KDJ_BTN, &CFloatingWnd::OnBnClickedIndicatorKDJBtn)
 	ON_BN_CLICKED(IDC_INDICATOR_WR_BTN, &CFloatingWnd::OnBnClickedIndicatorWRBtn)
 	ON_BN_CLICKED(IDC_INDICATOR_RSI_BTN, &CFloatingWnd::OnBnClickedIndicatorRSIBtn)
-	ON_BN_CLICKED(IDC_CHIP_PEAK_BTN, &CFloatingWnd::OnBnClickedChipPeakBtn)
-	ON_BN_CLICKED(IDC_ORDER_BOOK_BTN, &CFloatingWnd::OnBnClickedOrderBookBtn)
-	ON_BN_CLICKED(IDC_TICK_DETAIL_BTN, &CFloatingWnd::OnBnClickedTickDetailBtn)
 	ON_BN_CLICKED(IDC_EXPAND_BTN, &CFloatingWnd::OnBnClickedExpandBtn)
 	ON_BN_CLICKED(IDC_TOGGLE_STOCK_LIST_BTN, &CFloatingWnd::OnBnClickedToggleStockListBtn)
 END_MESSAGE_MAP()
@@ -262,16 +256,6 @@ int CFloatingWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	m_btnClose.Create(_T("X"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | BS_FLAT, closeBtnRect, this, IDC_CLOSE_BTN);
 
 	const int rightBtnWidth = g_data.RDPI(40);
-
-	CRect chipPeakBtnRect(closeBtnRect.left - rightBtnWidth, g_data.RDPI(2), closeBtnRect.left, g_data.RDPI(2) + btnHeight);
-	m_btnChipPeak.Create(_T("CM"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | BS_FLAT, chipPeakBtnRect, this, IDC_CHIP_PEAK_BTN);
-
-	// 明细按钮（MX）在 PK 与 CM 之间
-	CRect tickDetailBtnRect(closeBtnRect.left - rightBtnWidth * 2, g_data.RDPI(2), closeBtnRect.left - rightBtnWidth, g_data.RDPI(2) + btnHeight);
-	m_btnTickDetail.Create(_T("MX"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | BS_FLAT, tickDetailBtnRect, this, IDC_TICK_DETAIL_BTN);
-
-	CRect orderBookBtnRect(0, 0, rightBtnWidth, btnHeight);
-	m_btnOrderBook.Create(_T("PK"), WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | BS_FLAT, orderBookBtnRect, this, IDC_ORDER_BOOK_BTN);
 
 	CRect bollBtnRect(0, 0, rightBtnWidth, btnHeight);
 	m_btnBoll.Create(_T("BL"), WS_CHILD | BS_OWNERDRAW, bollBtnRect, this, IDC_BOLL_BTN);
@@ -454,6 +438,7 @@ void CFloatingWnd::OnPaint()
 		}
 
 		DrawStatusBars(memDC, g);
+		DrawOrderBookTitleBar(memDC, g, d.realtimeData);
 	}
 
 	if (m_viewMode == UI_VIEW_OVERVIEW)
@@ -737,8 +722,8 @@ PaintGeom CFloatingWnd::CalcPaintGeom(int w, int h)
 	else
 	{
 		// 走势图:成交量:底部指标区 = 3:1:2（底部指标区由MACD与KDJ/WR/RSI共用）
-		g.priceChartHeight = chartArea / 2;
-		g.volumeChartHeight = chartArea / 5;
+		g.priceChartHeight = chartArea * 5 / 13;
+		g.volumeChartHeight = chartArea * 3 / 13;
 		const int indicatorArea = chartArea - g.priceChartHeight - g.volumeChartHeight;
 		if (m_showKdjChart)
 		{
@@ -753,16 +738,16 @@ PaintGeom CFloatingWnd::CalcPaintGeom(int w, int h)
 	}
 	g.priceChartTop = g.headerHeight + g.relatedBarHeight;
 
-	// 右侧列：盘口12行（最高/卖五~卖一/买一~买五/最低）+ 右侧面板11行（净流入汇总+10条成交，或关联股票面板）共用统一行高
+	// 右侧列：盘口13行（最高/卖五~卖一/均值/买一~买五/最低）+ 右侧面板11行（净流入汇总+10条成交，或关联股票面板）共用统一行高
 	g.orderBookPanelHeight = 0;
 	g.rightPanelTop = 0;
 	g.rightPanelHeight = 0;
 	if (g.orderBookWidth > 0)
 	{
 		const int rightBottom = h - g.indexBarHeight;
-		const double rowUnit = max(1.0, (rightBottom - g.headerHeight - g.obTitleHeight) / 23.0);
+		const double rowUnit = max(1.0, (rightBottom - g.headerHeight - g.obTitleHeight) / 24.0);
 		const int rowH = max(1, static_cast<int>(rowUnit + 0.5));
-		g.orderBookPanelHeight = g.obTitleHeight + rowH * 12;
+		g.orderBookPanelHeight = g.obTitleHeight + rowH * 13;
 		g.rightPanelTop = g.headerHeight + g.orderBookPanelHeight;
 		g.rightPanelHeight = max(0, rightBottom - g.rightPanelTop);
 	}
@@ -837,6 +822,41 @@ PaintData CFloatingWnd::LoadPaintData()
 	return d;
 }
 
+void CFloatingWnd::DrawOrderBookTitleBar(CDC& memDC, const PaintGeom& g, const STOCK::StockInfo& realtimeData)
+{
+	// 净值由分时走势图标题栏移至盘口标题栏靠右显示（与紫色净值线一致）
+	if (g.orderBookWidth <= 0 || !realtimeData.IsETF() || realtimeData.iopv <= 0)
+		return;
+
+	const int top = g.headerHeight;
+	const int titleH = g.obTitleHeight;
+	const int gap = g_data.RDPI(4);
+	CString label = _T("净:");
+	CString val;
+	val.Format(_T("%.4f"), realtimeData.iopv);
+
+	int savedDC = memDC.SaveDC();
+	memDC.IntersectClipRect(g.chartWidth, top, g.w, top + titleH);
+	CFont titleFont;
+	CFont* pOldFont = nullptr;
+	if (CreateFittedTitleFont(memDC, label + val, g.orderBookWidth - gap * 2, titleH, titleFont,
+		TITLE_BAR_MIN_FONT_HEIGHT, TITLE_BAR_FONT_SCALE))
+		pOldFont = memDC.SelectObject(&titleFont);
+
+	int centerY = top + titleH / 2;
+	CSize ls = memDC.GetTextExtent(label);
+	CSize vs = memDC.GetTextExtent(val);
+	int x = (std::max)(g.chartWidth + gap, g.w - gap - static_cast<int>(ls.cx + vs.cx));
+	memDC.SetTextColor(COLOR_BLACK);
+	memDC.TextOut(x, centerY - ls.cy / 2, label);
+	memDC.SetTextColor(COLOR_BG_PURPLE);
+	memDC.TextOut(x + ls.cx, centerY - vs.cy / 2, val);
+
+	if (pOldFont)
+		memDC.SelectObject(pOldFont);
+	memDC.RestoreDC(savedDC);
+}
+
 void CFloatingWnd::PositionUIButtons(const PaintGeom& g)
 {
 	const int titleH = g_data.RDPI(16);
@@ -893,19 +913,6 @@ void CFloatingWnd::PositionUIButtons(const PaintGeom& g)
 	SafeSetWindowPos(m_btnMin30KLine, g.w - closeBtnW * 2 - g_data.RDPI(40) * 2, headerBtnTop, g_data.RDPI(40), g_data.RDPI(22));
 	SafeSetWindowPos(m_btnMin5KLine, g.w - closeBtnW * 2 - g_data.RDPI(40) * 3, headerBtnTop, g_data.RDPI(40), g_data.RDPI(22));
 	SafeSetWindowPos(m_btnTimeLine, g.w - closeBtnW * 2 - g_data.RDPI(40) * 4, headerBtnTop, g_data.RDPI(40), g_data.RDPI(22));
-
-	// 筹码峰/盘口按钮定位
-	int obTitleH = g_data.RDPI(16);
-	int obBtnW = g_data.RDPI(34);
-	int obBtnH = min(obTitleH, g_data.RDPI(16));
-	int obBtnTop = g.headerHeight + (obTitleH - obBtnH) / 2;   // 盘口标题栏紧贴主标题栏下方
-	bool showObBtns = !g.isIndexKLine;
-	SafeSetWindowPos(m_btnChipPeak, g.w - obBtnW, obBtnTop, obBtnW, obBtnH);
-	SafeShowWindow(m_btnChipPeak, showObBtns);
-	SafeSetWindowPos(m_btnTickDetail, g.w - obBtnW * 2, obBtnTop, obBtnW, obBtnH);
-	SafeShowWindow(m_btnTickDetail, showObBtns);
-	SafeSetWindowPos(m_btnOrderBook, g.w - obBtnW * 3, obBtnTop, obBtnW, obBtnH);
-	SafeShowWindow(m_btnOrderBook, showObBtns);
 }
 
 void CFloatingWnd::DrawStatusBars(CDC& memDC, const PaintGeom& g)
@@ -1198,8 +1205,8 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 	else
 	{
 		// 走势图:成交量:底部指标区 = 3:1:2（底部指标区由MACD与KDJ/WR/RSI共用）
-		priceChartHeight = chartArea / 2;
-		volumeChartHeight = chartArea / 5;
+		priceChartHeight = chartArea * 5 / 13;
+		volumeChartHeight = chartArea * 3 / 13;
 		const int indicatorArea = chartArea - priceChartHeight - volumeChartHeight;
 		if (m_showKdjChart)
 		{
@@ -1579,7 +1586,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 		}
 
 		// 双击位置过滤：仅响应右侧盘口的首行（最高行）和买卖十档区域
-		// 行号: 0=最高行, 1~5=卖五~卖一, 6~10=买一~买五, 11=最低行（不参与命中）
+		// 行号: 0=最高行, 1~5=卖五~卖一, 6=均值行（不参与命中）, 7~11=买一~买五, 12=最低行（不参与命中）
 		// 盘口未绘制时（MX明细/筹码峰模式/大盘K线模式）不处理
 		bool isIndex = (GetStockPriority(m_stock_id) < 200);
 		bool isIndexKLine = isIndex && m_viewMode >= UI_VIEW_MIN5_KLINE;
@@ -1588,7 +1595,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			int orderBookRow = -1;
 			if (m_orderBookPanel.HitTestOrderBook(point, orderBookRow))
 			{
-				bool isOrderRow = (orderBookRow >= 1 && orderBookRow <= 10);
+				bool isOrderRow = (orderBookRow >= 1 && orderBookRow <= 11 && orderBookRow != 6);
 				bool isAskRow = (orderBookRow >= 1 && orderBookRow <= 5);
 
 				AFX_MANAGE_STATE(AfxGetStaticModuleState());
@@ -1608,7 +1615,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 				{
 					// 十档买卖行：带入该档信息，口径与盘口 BuildAskRow/BuildBidRow 完全一致：
 					// 挂单量 = level.volume/100；累计成交量 ask行取主动买(cumVol.first)、bid行取主动卖(cumVol.second)
-					int levelIdx = isAskRow ? (5 - orderBookRow) : (orderBookRow - 6);
+					int levelIdx = isAskRow ? (5 - orderBookRow) : (orderBookRow - 7);
 					const auto& lv = isAskRow ? m_orderBook.GetAsk(levelIdx) : m_orderBook.GetBid(levelIdx);
 					double price = lv.price;
 					auto cumVol = m_orderBook.GetCumVol(price);
@@ -1649,7 +1656,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 					double queryPrice = 0.0;
 					if (isOrderRow)
 					{
-						int levelIdx = isAskRow ? (5 - orderBookRow) : (orderBookRow - 6);
+						int levelIdx = isAskRow ? (5 - orderBookRow) : (orderBookRow - 7);
 						queryPrice = isAskRow ? m_orderBook.GetAsk(levelIdx).price
 							: m_orderBook.GetBid(levelIdx).price;
 					}
@@ -2513,9 +2520,6 @@ void CFloatingWnd::UpdateModeButtons()
 		if (m_btnBoll.GetSafeHwnd()) m_btnBoll.Invalidate();
 		SafeSetButtonStyle(m_btnIndicatorMACD, m_showKdjChart ? BS_DEFPUSHBUTTON : BS_FLAT);
 		if (m_btnIndicatorMACD.GetSafeHwnd()) m_btnIndicatorMACD.Invalidate();
-		SafeSetButtonStyle(m_btnChipPeak, m_showChipPeak ? BS_DEFPUSHBUTTON : BS_FLAT);
-		SafeSetButtonStyle(m_btnOrderBook, !m_showChipPeak ? BS_DEFPUSHBUTTON : BS_FLAT);
-		SafeSetButtonStyle(m_btnTickDetail, m_showTickDetail ? BS_DEFPUSHBUTTON : BS_FLAT);
 
 		/*SafeSetButtonStyle(m_btnExpand, m_expandedMode ? BS_FLAT : BS_DEFPUSHBUTTON);
 		m_btnExpand.SetWindowText(m_expandedMode ? _T("△") : _T("▽"));*/
@@ -2553,9 +2557,6 @@ void CFloatingWnd::UpdatePeriodComboVisibility()
 	}
 
 	SafeShowWindow(m_btnBoll, showIndicatorBtns);
-	SafeShowWindow(m_btnChipPeak, m_viewMode != UI_VIEW_OVERVIEW);
-	SafeShowWindow(m_btnTickDetail, m_viewMode != UI_VIEW_OVERVIEW);
-	SafeShowWindow(m_btnOrderBook, m_viewMode != UI_VIEW_OVERVIEW);
 }
 
 BOOL CFloatingWnd::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
@@ -2863,42 +2864,6 @@ void CFloatingWnd::OnBnClickedIndicatorMACDSignalBtn()
 	m_timelineRsiTitleTip.Empty();
 	if (!m_showKdjChart)
 		ResetHoverState();
-	Invalidate();
-}
-
-void CFloatingWnd::OnBnClickedChipPeakBtn()
-{
-	// 切到筹码峰模式：退出明细模式
-	m_showTickDetail = false;
-	m_showChipPeak = !m_showChipPeak;
-	SafeSetButtonStyle(m_btnTickDetail, m_showTickDetail ? BS_DEFPUSHBUTTON : BS_FLAT);
-	SafeSetButtonStyle(m_btnChipPeak, m_showChipPeak ? BS_DEFPUSHBUTTON : BS_FLAT);
-	SafeSetButtonStyle(m_btnOrderBook, !m_showChipPeak ? BS_DEFPUSHBUTTON : BS_FLAT);
-
-	EnsureChipPeakData();
-	Invalidate();
-}
-
-void CFloatingWnd::OnBnClickedOrderBookBtn()
-{
-	// 切到盘口模式：退出明细模式
-	m_showTickDetail = false;
-	m_showChipPeak = !m_showChipPeak;
-	SafeSetButtonStyle(m_btnTickDetail, m_showTickDetail ? BS_DEFPUSHBUTTON : BS_FLAT);
-	SafeSetButtonStyle(m_btnChipPeak, m_showChipPeak ? BS_DEFPUSHBUTTON : BS_FLAT);
-	SafeSetButtonStyle(m_btnOrderBook, !m_showChipPeak ? BS_DEFPUSHBUTTON : BS_FLAT);
-
-	EnsureChipPeakData();
-	Invalidate();
-}
-
-void CFloatingWnd::OnBnClickedTickDetailBtn()
-{
-	// 明细(MX)模式：切走时保留原PK/CM状态，进入时显示成交明细
-	m_showTickDetail = !m_showTickDetail;
-	SafeSetButtonStyle(m_btnTickDetail, m_showTickDetail ? BS_DEFPUSHBUTTON : BS_FLAT);
-	SafeSetButtonStyle(m_btnChipPeak, (!m_showTickDetail && m_showChipPeak) ? BS_DEFPUSHBUTTON : BS_FLAT);
-	SafeSetButtonStyle(m_btnOrderBook, (!m_showTickDetail && !m_showChipPeak) ? BS_DEFPUSHBUTTON : BS_FLAT);
 	Invalidate();
 }
 
